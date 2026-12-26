@@ -44,9 +44,9 @@ All notable changes to this project will be documented in this file.
 
 * **Linux:** AppImage (pinned appimagetool/runtime), Flatpak (org.kde.Platform 6.12), portable tarball (PyInstaller + Chromium + static 7-Zip) and source tarball.
 * **Windows:** portable zip with PyInstaller onedir, bundled Chromium and 7-Zip.
-* **macOS:** arm64 and x86_64 `.dmg` + zipped `.app`, with bundled Chromium, 7-Zip and icon.
+* **macOS:** `.dmg` + zipped `.app` (x86_64; runs on Apple Silicon via Rosetta 2), with bundled Chromium, 7-Zip and icon.
 * **AUR:** `platinumspoon-bin` (release tarball) and `platinumspoon-git` (tracks `main`), published by the workflows when `AUR_ENABLED` and the AUR secrets are configured.
-* **Release workflow:** runs on pushes to `main`, tags and manual dispatch; tests must pass before building; smoke-tests the Linux bundle/AppImage/Flatpak and macOS app; attaches `SHA256SUMS`; generates release notes from this changelog; publishes the AUR binary package on tags.
+* **Release workflow:** runs on tags and manual dispatch; tests must pass before building; smoke-tests the Linux bundle/AppImage/Flatpak and macOS app; attaches `SHA256SUMS`; generates release notes from this changelog; publishes the AUR binary package on tags.
 * **Tests:** CI installs `cryptography` for the DLC/link-file tests; new tests cover the Content-Range parser.
 * **Docs:** rewritten README, packaging guide, maintainer notes and refreshed screenshots.
 

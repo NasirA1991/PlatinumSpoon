@@ -2,7 +2,6 @@ name: Release
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -329,21 +328,9 @@ jobs:
 
   macos:
     needs: [source, tests]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15-intel
-            arch: x86_64
-            best_effort: false
-          - runner: macos-15
-            arch: arm64
-            # GitHub-hosted arm64 macOS runners are capacity-constrained; when
-            # one can't be acquired, the Intel build (runs under Rosetta on
-            # Apple Silicon) still ships.
-            best_effort: true
-    runs-on: ${{ matrix.runner }}
-    continue-on-error: ${{ matrix.best_effort }}
+    # Intel runner: GitHub's free arm64 macOS runners are often unavailable.
+    # The x86_64 app also runs on Apple Silicon through Rosetta 2.
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -384,7 +371,7 @@ jobs:
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos-${{ matrix.arch }}
+          name: macos
           path: dist/PlatinumSpoon-*-macOS-*
 
   release:

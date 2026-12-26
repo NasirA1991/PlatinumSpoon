@@ -84,7 +84,7 @@ Download `PlatinumSpoon-1.7.0-windows-x86_64.zip`, extract it, and run `Platinum
 
 ### macOS
 
-Download the DMG for your Mac — `PlatinumSpoon-1.7.0-macOS-arm64.dmg` (Apple Silicon) or `PlatinumSpoon-1.7.0-macOS-x86_64.dmg` (Intel) — open it and drag PlatinumSpoon to Applications. A zipped `.app` is also attached.
+Download `PlatinumSpoon-1.7.0-macOS-x86_64.dmg` (works on Intel Macs and on Apple Silicon through Rosetta 2), open it and drag PlatinumSpoon to Applications. A zipped `.app` is also attached.
 
 The build is not Apple-notarised, so Gatekeeper may object on first launch. Right-click the app → **Open**, or run:
 
@@ -165,13 +165,13 @@ For servers or automation:
 Everything is built on GitHub Actions, so maintainers only touch code, docs and version numbers.
 
 * **`CI`** (`.github/workflows/ci.yml`) runs on every push and pull request: compiles everything and runs the headless test suite.
-* **`Release`** (`.github/workflows/release.yml`) runs on pushes to `main`, on `v*` tags and by `workflow_dispatch`. It:
+* **`Release`** (`.github/workflows/release.yml`) runs on `v*` tags and by `workflow_dispatch`. It:
   * checks the tag/version against all version sources,
   * runs the test suite,
-  * builds the source tarball, Linux bundle/AppImage/Flatpak, Windows portable zip and macOS DMGs/zips (arm64 + x86_64),
+  * builds the source tarball, Linux bundle/AppImage/Flatpak, Windows portable zip and the macOS DMG/zip,
   * smoke-tests every Linux/macOS artifact,
   * attaches `SHA256SUMS` and generates release notes from the matching `CHANGELOG.md` section.
-  Pushing a `v*` tag matching `CURRENT_VERSION` creates the GitHub release and publishes `platinumspoon-bin` to the AUR (when enabled).
+  Pushing a `v*` tag creates the GitHub release and publishes `platinumspoon-bin` to the AUR (when enabled).
 * **`Publish AUR (git)`** (`.github/workflows/aur-git.yml`) publishes `platinumspoon-git` on every push to `main` (when enabled).
 
 ### Release checklist
