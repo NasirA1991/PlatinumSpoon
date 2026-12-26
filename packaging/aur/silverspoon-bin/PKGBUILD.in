@@ -30,7 +30,7 @@ package() {
     install -Dm644 "$_bundle/io.github.billysams21.SilverSpoon.desktop" \
         "$pkgdir/usr/share/applications/io.github.billysams21.SilverSpoon.desktop"
     install -Dm644 "$_bundle/io.github.billysams21.SilverSpoon.png" \
-        "$pkgdir/usr/share/icons/hicolor/1024x1024/apps/io.github.billysams21.SilverSpoon.png"
+        "$pkgdir/usr/share/icons/hicolor/512x512/apps/io.github.billysams21.SilverSpoon.png"
     install -Dm644 "$_bundle/io.github.billysams21.SilverSpoon.metainfo.xml" \
         "$pkgdir/usr/share/metainfo/io.github.billysams21.SilverSpoon.metainfo.xml"
     install -Dm644 "$_bundle/LICENSE" \

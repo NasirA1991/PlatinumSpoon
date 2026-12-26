@@ -28,7 +28,7 @@ modules:
       - chmod +x /app/silverspoon/SilverSpoon /app/silverspoon/playwright-chromium/chrome /app/silverspoon/_internal/7zz
       - install -Dm755 silverspoon.sh /app/bin/silverspoon
       - install -Dm644 io.github.billysams21.SilverSpoon.desktop /app/share/applications/io.github.billysams21.SilverSpoon.desktop
-      - install -Dm644 io.github.billysams21.SilverSpoon.png /app/share/icons/hicolor/1024x1024/apps/io.github.billysams21.SilverSpoon.png
+      - install -Dm644 io.github.billysams21.SilverSpoon.png /app/share/icons/hicolor/512x512/apps/io.github.billysams21.SilverSpoon.png
       - install -Dm644 io.github.billysams21.SilverSpoon.metainfo.xml /app/share/metainfo/io.github.billysams21.SilverSpoon.metainfo.xml
       - install -Dm644 LICENSE /app/share/licenses/silverspoon/LICENSE
     sources:

@@ -29,7 +29,7 @@ fi
 
 appdir="$work/AppDir"
 mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" \
-    "$appdir/usr/share/icons/hicolor/1024x1024/apps" \
+    "$appdir/usr/share/icons/hicolor/512x512/apps" \
     "$appdir/usr/share/metainfo" "$appdir/usr/share/licenses/silverspoon"
 cp -a "$bundle/SilverSpoon/." "$appdir/usr/bin/"
 ln -s SilverSpoon "$appdir/usr/bin/silverspoon"
@@ -41,7 +41,7 @@ install -Dm644 "$bundle/io.github.billysams21.SilverSpoon.desktop" \
 install -Dm644 "$bundle/io.github.billysams21.SilverSpoon.png" \
     "$appdir/io.github.billysams21.SilverSpoon.png"
 install -Dm644 "$bundle/io.github.billysams21.SilverSpoon.png" \
-    "$appdir/usr/share/icons/hicolor/1024x1024/apps/io.github.billysams21.SilverSpoon.png"
+    "$appdir/usr/share/icons/hicolor/512x512/apps/io.github.billysams21.SilverSpoon.png"
 install -Dm644 "$bundle/io.github.billysams21.SilverSpoon.metainfo.xml" \
     "$appdir/usr/share/metainfo/io.github.billysams21.SilverSpoon.metainfo.xml"
 install -Dm644 "$bundle/LICENSE" "$appdir/usr/share/licenses/silverspoon/LICENSE"

@@ -82,7 +82,7 @@ mkdir -p "$stage"
 cp -a "$bundle" "$stage/SilverSpoon"
 install -m644 packaging/linux/io.github.billysams21.SilverSpoon.desktop "$stage/"
 install -m644 packaging/linux/io.github.billysams21.SilverSpoon.metainfo.xml "$stage/"
-install -m644 SilverSpoon.png "$stage/io.github.billysams21.SilverSpoon.png"
+install -m644 packaging/linux/io.github.billysams21.SilverSpoon.png "$stage/"
 install -m644 LICENSE "$stage/"
 tar -C "$work/stage" -czf "$out/SilverSpoon-${version}-linux-x86_64.tar.gz" \
     "SilverSpoon-${version}-linux-x86_64"
