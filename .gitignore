@@ -27,6 +27,11 @@ Thumbs.db
 .DS_Store
 /build
 /dist
+
+# Linux packaging staging
+/flatpak-build/
+/flatpak-repo/
+/packaging/flatpak/bundle/
 FitGirlDownloader.spec
 SilverSpoon.spec
 /_internal

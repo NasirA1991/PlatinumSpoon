@@ -3064,7 +3064,21 @@ class MainWindow(QMainWindow):
                 base_cmd = bundled_7z
         else:
             # 7z (p7zip, or Ubuntu's 7zip package); Debian 12's 7zip only has 7zz.
-            seven_zip_cmd = next((n for n in ('7z', '7zz', '7za') if shutil.which(n)), None)
+            # Prefer a 7-Zip shipped with the app (the Linux bundle/AppImage/
+            # Flatpak include one) so extraction works without a system 7z.
+            search_dirs = []
+            if hasattr(sys, '_MEIPASS'):
+                search_dirs.append(sys._MEIPASS)
+            search_dirs.append(os.path.dirname(os.path.abspath(sys.executable)))
+            search_dirs.append(os.path.dirname(os.path.abspath(__file__)))
+            bundled_7z = next(
+                (p for d in search_dirs
+                 for p in (os.path.join(d, n) for n in ('7zz', '7z', '7za'))
+                 if os.path.isfile(p) and os.access(p, os.X_OK)),
+                None,
+            )
+            seven_zip_cmd = bundled_7z or next(
+                (n for n in ('7z', '7zz', '7za') if shutil.which(n)), None)
             if seven_zip_cmd:
                 extractor_type = '7z'
                 base_cmd = seven_zip_cmd

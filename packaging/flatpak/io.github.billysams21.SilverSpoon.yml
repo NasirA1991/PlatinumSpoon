@@ -1,0 +1,38 @@
+app-id: io.github.billysams21.SilverSpoon
+runtime: org.kde.Platform
+runtime-version: '6.12'
+sdk: org.kde.Sdk
+command: silverspoon
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # The downloader writes wherever the user points its save directory.
+  - --filesystem=home
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+modules:
+  # The app itself is a self-contained PyInstaller bundle (Python, PyQt6,
+  # curl_cffi, nodriver, Chromium and 7-Zip are all inside it). The workflow
+  # extracts SilverSpoon-<version>-linux-x86_64.tar.gz into bundle/ before
+  # building; packaging/README.md documents the layout.
+  - name: silverspoon
+    buildsystem: simple
+    build-commands:
+      - install -d /app/silverspoon
+      - cp -a SilverSpoon/. /app/silverspoon/
+      - chmod +x /app/silverspoon/SilverSpoon /app/silverspoon/playwright-chromium/chrome /app/silverspoon/_internal/7zz
+      - install -Dm755 silverspoon.sh /app/bin/silverspoon
+      - install -Dm644 io.github.billysams21.SilverSpoon.desktop /app/share/applications/io.github.billysams21.SilverSpoon.desktop
+      - install -Dm644 io.github.billysams21.SilverSpoon.png /app/share/icons/hicolor/1024x1024/apps/io.github.billysams21.SilverSpoon.png
+      - install -Dm644 io.github.billysams21.SilverSpoon.metainfo.xml /app/share/metainfo/io.github.billysams21.SilverSpoon.metainfo.xml
+      - install -Dm644 LICENSE /app/share/licenses/silverspoon/LICENSE
+    sources:
+      - type: dir
+        path: bundle
+      - type: file
+        path: silverspoon.sh

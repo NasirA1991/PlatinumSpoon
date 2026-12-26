@@ -1,0 +1,3 @@
+#!/bin/sh
+# SilverSpoon AppImage entry point.
+exec "$APPDIR/usr/bin/SilverSpoon" "$@"

@@ -29,6 +29,23 @@ pull requests below and adds fixes for valid open issues.
 - #50, #51, #32 (solver continuation / browser start / link retry) — #53 and #54
 - #43, #47 (wrong size / progress past 100%) — #56 fix
 
+## Linux packaging
+
+`.github/workflows/release-linux.yml` builds the Linux artifacts on GitHub
+runners (no local compilation):
+
+- source tarball
+- portable tarball (PyInstaller bundle + Playwright Chromium + static 7-Zip)
+- AppImage
+- Flatpak (org.kde.Platform//6.12)
+- AUR `silverspoon-bin` (only when `vars.AUR_ENABLED == 'true'`, with the
+  `AUR_USERNAME`, `AUR_EMAIL` and `AUR_SSH_PRIVATE_KEY` secrets)
+
+`workflow_dispatch` builds the artifacts without creating a release; pushing a
+matching `v*` tag creates the release and checksums. The AUR names
+`silverspoon` and `silverspoon-git` belong to another maintainer, so this fork
+publishes `silverspoon-bin` instead. See `packaging/README.md`.
+
 ## Keeping in sync
 
 ```sh
