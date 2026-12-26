@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- Interrupted parallel transfers now keep their progress records and reject incomplete or inconsistent checkpoints.
+- Downloads preserve existing files by choosing numbered names on conflicts. Older partials without a recorded file identity stay on disk while a new copy downloads.
+- Rapid pause and resume waits for the previous transfer to stop. Force Redownload shows the files it would delete.
+- Extraction follows the batch destination. Scheduled downloads respect cancellations and stop at the window boundary. Desktop transfers share the configured bandwidth budget.
+- Settings and queue saves use atomic file replacement. Restore checks backup values before applying them.
+- Copied diagnostics omit raw logs, DLC requests use HTTPS and Windows updates verify release checksums.
+- The command line checks resumed ranges and file sizes and reports failures through its exit status.
+- The [user guide](docs/usage.md) and in-app tutorial explain setup, recovery and queue controls.
+
 ## [v1.7.1] - 2026-12-26
 
 ### Added

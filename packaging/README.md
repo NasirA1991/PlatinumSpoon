@@ -1,7 +1,7 @@
 # Packaging
 
-Everything is built by GitHub Actions — maintainers never compile packages by
-hand.
+For installation, see the [user guide](../README.md#install). GitHub Actions builds
+release packages. The local commands below are for testing packaging changes.
 
 ## Release assets
 
@@ -20,7 +20,7 @@ runners are capacity-constrained:
 | `PlatinumSpoon-<ver>-windows-x86_64.zip` | portable Windows build with Chromium and 7-Zip |
 | `PlatinumSpoon-<ver>-macOS-x86_64.dmg` | macOS disk image with the `.app` (Chromium + 7-Zip bundled; runs on Apple Silicon via Rosetta 2) — when the manual macOS workflow is enabled |
 | `PlatinumSpoon-<ver>-macOS-x86_64.zip` | zipped `.app` — when the manual macOS workflow is enabled |
-| `SHA256SUMS` | checksums for all release assets |
+| `SHA256SUMS` | checksums for the main release workflow assets |
 
 The version comes from `CURRENT_VERSION` in `platinumspoon.py`; the tag (if
 any) must be `v<version>` or start with `v<version>-` (pre-release suffix).
@@ -33,7 +33,7 @@ On a `v*` tag the workflow also publishes `platinumspoon-bin` to the AUR when
 
 ### AUR setup
 
-Add the same repository configuration used by the ATK Control repository:
+Configure these GitHub Actions settings for the target repository.
 
 - variable `AUR_ENABLED=true`
 - secrets `AUR_USERNAME`, `AUR_EMAIL`, `AUR_SSH_PRIVATE_KEY`
@@ -43,13 +43,16 @@ an unencrypted key (or one without a passphrase): the deploy action cannot
 prompt for a passphrase.
 
 ```sh
-gh variable set AUR_ENABLED -R NasirA1991/PlatinumSpoon --body true
-gh secret set AUR_USERNAME -R NasirA1991/PlatinumSpoon --body 'nasir91'
+gh secret set AUR_USERNAME -R NasirA1991/PlatinumSpoon --body 'your-aur-username'
 gh secret set AUR_EMAIL -R NasirA1991/PlatinumSpoon --body 'you@example.com'
 gh secret set AUR_SSH_PRIVATE_KEY -R NasirA1991/PlatinumSpoon < ~/.ssh/aur_platinumspoon
+gh variable set AUR_ENABLED -R NasirA1991/PlatinumSpoon --body true
 ```
 
-After the key is accepted by AUR, publish the packages:
+Use your own AUR identity and key path. To publish outside the normal push
+triggers, use the intended release tag in place of the example below.
+Dispatching the release workflow on a tag also rebuilds and uploads the release
+assets. Check for an existing release before rerunning it.
 
 ```sh
 gh workflow run release.yml -R NasirA1991/PlatinumSpoon --ref v1.7.1
@@ -60,41 +63,43 @@ Without the variable both AUR jobs are skipped.
 
 ## Local builds (development only)
 
-Prerequisites: Python with `requirements.txt`, `pyinstaller` and `playwright`
-installed, and `python -m playwright install chromium` already run.
+Use a fresh checkout and an activated [virtual environment](../CONTRIBUTING.md#run-from-source).
+Run from the repository root. The build scripts download additional tools.
 
 ```sh
 python -m pip install -r requirements.txt pyinstaller playwright
 python -m playwright install chromium
-
-# Linux bundle -> dist/PlatinumSpoon-<ver>-linux-x86_64.tar.gz
-./packaging/linux/build-bundle.sh 1.7.1 dist
-
-# AppImage (extracts the bundle above)
-./packaging/appimage/build.sh 1.7.1 dist
-
-# Flatpak (needs flatpak + org.kde.Platform/Sdk 6.12)
-mkdir -p packaging/flatpak/bundle
-tar -xzf dist/PlatinumSpoon-1.7.1-linux-x86_64.tar.gz \
-  -C packaging/flatpak/bundle --strip-components=1
-./packaging/flatpak/build.sh 1.7.1 dist
-
-# macOS app + dmg (run on macOS)
-./packaging/macos/build-app.sh 1.7.1 dist
-
-# Windows (run on Windows from the repo root; or use build_exe.bat)
-python -m pip install -r requirements.txt pyinstaller playwright
-python -m playwright install chromium
-pyinstaller --noconfirm --clean --noconsole --onedir --icon="PlatinumSpoon.ico" ^
-  --add-binary "7z.exe;." --add-binary "7z.dll;." ^
-  --add-data "PlatinumSpoon.ico;." --add-data "PlatinumSpoon.png;." ^
-  --add-data "theme_assets;theme_assets" --add-data "CHANGELOG.md;." ^
-  --copy-metadata "curl_cffi" ^
-  --name "PlatinumSpoon" platinumspoon.py
-# then copy Playwright Chromium into dist\PlatinumSpoon\playwright-chromium
+python scripts/check_versions.py
 ```
 
-The version argument must match `CURRENT_VERSION` in `platinumspoon.py`.
+### Linux
+
+Set the version to match the previous command's output. The AppImage and
+Flatpak builds both consume the portable archive. Flatpak also needs
+`flatpak-builder`, `org.kde.Platform` and `org.kde.Sdk` 6.12.
+
+```sh
+version=1.7.1
+./packaging/linux/build-bundle.sh "$version" dist
+./packaging/appimage/build.sh "$version" dist
+
+mkdir -p packaging/flatpak/bundle
+tar -xzf "dist/PlatinumSpoon-${version}-linux-x86_64.tar.gz" \
+  -C packaging/flatpak/bundle --strip-components=1
+./packaging/flatpak/build.sh "$version" dist
+```
+
+### Windows
+
+Save work and close PlatinumSpoon first. The batch script stops running app
+processes. Run `.\build_exe.bat` from PowerShell and check for
+`dist\PlatinumSpoon\PlatinumSpoon.exe` and its sibling `playwright-chromium`
+folder. Distribute the entire `PlatinumSpoon` directory.
+
+### macOS
+
+On a Mac, run `./packaging/macos/build-app.sh 1.7.1 dist`, replacing the example
+version with the one reported by the version check.
 
 ## Screenshots
 

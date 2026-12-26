@@ -41,7 +41,7 @@ def render(body: str, version: str, repo: str) -> str:
         return f"{label}({base}/v{version}/{path})"
 
     body = re.sub(
-        r"(!?\[[^\]\n]*\])\(((?:assets/|packaging/|README\.md)[^\s)]*)\)", expand_link, body
+        r"(!?\[[^\]\n]*\])\(((?:assets/|packaging/|docs/|README\.md)[^\s)]*)\)", expand_link, body
     )
     return (
         f"## PlatinumSpoon {version}\n\n"

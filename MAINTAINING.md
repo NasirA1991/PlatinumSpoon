@@ -14,7 +14,7 @@ keep it up to date.
 
 ## Upstream work included through v1.7.1
 
-Merged open upstream pull requests:
+Changes integrated into this fork from upstream pull requests
 
 - [#55](https://github.com/billysams21/SilverSpoon/pull/55) — Linux Brave detection
 - [#54](https://github.com/billysams21/SilverSpoon/pull/54) — RemoteObject unwrap
@@ -56,7 +56,7 @@ Extra fixes and features:
 - Rebranding, settings/history migration, new icon, rewritten docs and
   screenshots.
 
-Our upstream pull requests are open, not merged: #55, #56 and #57–#62.
+These entries describe what shipped in this fork. Check the linked pull requests for their current upstream status.
 
 ## Deliberately not merged
 
@@ -79,8 +79,8 @@ Our upstream pull requests are open, not merged: #55, #56 and #57–#62.
 ```sh
 git remote add upstream https://github.com/billysams21/SilverSpoon.git  # once
 git fetch upstream
-git checkout main
-git cherry-pick <commit>...        # or merge selected work
+git switch -c integrate-upstream main
+# Review the upstream changes and cherry-pick the selected commits.
 ```
 
 Review upstream PRs/issues the same way: merge what is clearly useful, resolve
@@ -93,36 +93,21 @@ conflicts carefully, run the tests, and update `CHANGELOG.md`.
 2. Add the matching section to `CHANGELOG.md`.
 3. Run `python scripts/check_versions.py` and
    `python scripts/release_notes.py <version>`.
-4. Commit and push `main`.
+4. Run the [test suite](CONTRIBUTING.md#test-your-changes), commit and push `main`.
+   Check that CI passed for the exact commit you plan to tag. The release
+   and AUR workflows also require the reusable CI tests before publication.
 5. Push a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
-The `Release` workflow builds the Linux/Windows packages and publishes the
-GitHub release; CI runs the tests on every push and tag. `main` pushes update
-`platinumspoon-git`, and (when enabled) `platinumspoon-bin` on tags. The
-`Flatpak validation` workflow can build the Flatpak on demand or on a PR labelled
-`flatpak`. The `macOS package` workflow is manual-only and disabled unless the
-repository variable `MACOS_ENABLED` is `true` — GitHub's hosted macOS runners are
-heavily capacity-constrained and were blocking releases.
+After tagging, check the [release assets](packaging/README.md#release-assets)
+and compare the uploaded files against `SHA256SUMS`. Test launching the packaged
+app, adding a direct link and extracting a small archive. Verify both AUR jobs
+if publishing is enabled.
 
-## AUR configuration
+The optional Flatpak validation workflow runs on manual dispatch or a PR
+labelled `flatpak`. See [packaging](packaging/README.md) for macOS builds,
+[AUR setup](packaging/README.md#aur-setup) and [screenshots](packaging/README.md#screenshots).
 
-Add these to the repository settings:
+## Review notes
 
-- variable `AUR_ENABLED` = `true`
-- secrets `AUR_USERNAME`, `AUR_EMAIL`, `AUR_SSH_PRIVATE_KEY`
-
-The exact `gh` commands are in
-[packaging/README.md](packaging/README.md#aur-setup). The AUR account's public
-key must match the private key; avoid passphrases because the deploy action
-cannot prompt for one.
-
-Without the variable both AUR jobs are skipped. The package names
-`platinumspoon-bin` and `platinumspoon-git` must be free on the AUR (they were
-at the time of the rename; the established `silverspoon` / `silverspoon-git`
-packages belong to another maintainer and are unrelated).
-
-## Screenshots
-
-`python scripts/generate_screenshots.py` renders the three README screenshots
-from the real Qt UI with `QT_QPA_PLATFORM=offscreen` and demo data (requires the
-normal runtime dependencies, including PyQt6).
+The [v1.7.1 project review](docs/review.md) records observed behavior,
+priorities and the regression checks added after review.
