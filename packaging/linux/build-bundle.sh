@@ -22,6 +22,7 @@ if [ "$version" != "$declared" ]; then
     exit 1
 fi
 mkdir -p "$out"
+out="$(cd "$out" && pwd)"
 
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
@@ -39,8 +40,8 @@ chmod +x "$work/7zz"
 pyinstaller --noconfirm --clean --noconsole --onedir \
     --name "SilverSpoon" \
     --distpath "$out" --workpath "$work/pyinstaller-build" --specpath "$work" \
-    --add-data "SilverSpoon.ico:." --add-data "SilverSpoon.png:." \
-    --add-data "theme_assets:theme_assets" \
+    --add-data "$root/SilverSpoon.ico:." --add-data "$root/SilverSpoon.png:." \
+    --add-data "$root/theme_assets:theme_assets" \
     --add-binary "$work/7zz:." \
     --copy-metadata "curl_cffi" \
     --exclude-module "cv2" --exclude-module "numpy" \
@@ -50,7 +51,7 @@ pyinstaller --noconfirm --clean --noconsole --onedir \
     --exclude-module "PIL" --exclude-module "Pillow" \
     --exclude-module "tkinter" --exclude-module "unittest" \
     --exclude-module "pytest" --exclude-module "PyQt6.QtPdf" \
-    pyqt_downloader.py
+    "$root/pyqt_downloader.py"
 
 bundle="$out/SilverSpoon"
 
