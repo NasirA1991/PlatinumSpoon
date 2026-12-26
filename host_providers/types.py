@@ -5,6 +5,7 @@ other module of this package's consumers, so the registry and its types can
 be imported and unit-tested headlessly, including from a staged install.
 """
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
@@ -80,6 +81,24 @@ class BrowserUnavailable(TransientProviderError):
     """No usable browser was found or the browser could not start."""
 
 
+def _parse_validated(url):
+    """Validate the URL without rewriting its query, path or fragment."""
+    if not isinstance(url, str) or any(ord(c) < 32 or ord(c) == 127 for c in url):
+        raise UnsupportedLink("Invalid URL.")
+    try:
+        parsed = urllib.parse.urlparse(url)
+        host, port = parsed.hostname, parsed.port
+    except ValueError:
+        raise UnsupportedLink("Invalid URL or port.") from None
+    if parsed.scheme not in ("http", "https") or not host:
+        raise UnsupportedLink("Expected an HTTP(S) URL with a host.")
+    if (any(c.isspace() for c in parsed.netloc) or "\\" in parsed.netloc
+            or host.startswith(".") or ".." in host or port == 0
+            or parsed.netloc.endswith(":")):
+        raise UnsupportedLink("Invalid host or port.")
+    return parsed
+
+
 @dataclass(frozen=True)
 class ResolvedLink:
     """The minimal result of one successful resolution (decision 5).
@@ -97,8 +116,12 @@ class ResolvedLink:
     cookies: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
-        if not isinstance(self.url, str) or not self.url:
-            raise ValueError("ResolvedLink requires a non-empty url string.")
+        try:
+            _parse_validated(self.url)
+        except UnsupportedLink:
+            raise ValueError("ResolvedLink requires an HTTP(S) URL.") from None
+        if self.mode is TransferMode.DIRECT and (self.cookies or self.user_agent is not None):
+            raise ValueError("Direct transfers cannot carry browser session data.")
         if not isinstance(self.mode, TransferMode):
             raise ValueError("ResolvedLink.mode must be a TransferMode.")
         if self.user_agent is not None and not isinstance(self.user_agent, str):
@@ -172,7 +195,7 @@ class WorkerContext:
         if self.should_cancel():
             raise OperationCancelled(
                 "The download was paused or cancelled while its link was "
-                "being resolved.")
+                "being resolved.") from None
 
     def wait(self, seconds: float) -> bool:
         """Cancellable sleep in small slices (0.25 s by default, like the
@@ -192,7 +215,7 @@ class WorkerContext:
         """Forward the solver's human-check notification (window shown /
         hidden). Callbacks must be quick and must not throw; the app maps
         this to the existing 'Waiting for you to solve CAPTCHA' status."""
-        if self._notify_user is not None:
+        if self._notify_user is not None and not self.should_cancel():
             self._notify_user(bool(waiting))
 
     def require_browser(self) -> BrowserService:
@@ -211,7 +234,7 @@ class Provider(Protocol):
     lookalike domains never match (decision 4)."""
 
     name: str
-    domains: tuple
+    domains: tuple[str, ...]
     resolution_kind: ResolutionKind
     transfer_mode: TransferMode
 

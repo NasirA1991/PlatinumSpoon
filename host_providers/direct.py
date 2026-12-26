@@ -8,6 +8,7 @@ from .types import ResolutionKind, ResolvedLink, TransferMode
 
 
 class DirectProvider:
+    __slots__ = ()
     name = "direct"
     domains = ()
     resolution_kind = ResolutionKind.DIRECT
@@ -18,7 +19,7 @@ class DirectProvider:
         (range probing, resume, server filename), with no cookies and the
         downloader's own User-Agent, as today."""
         context.check_cancelled()
-        return ResolvedLink(url=url, mode=TransferMode.DIRECT)
+        return ResolvedLink(url=url, mode=self.transfer_mode)
 
 
 DIRECT = DirectProvider()

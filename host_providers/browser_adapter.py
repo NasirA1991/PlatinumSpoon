@@ -24,7 +24,9 @@ Qt-free (stdlib only); no import of cf_turnstile, ever: the browser is a
 duck-typed :class:`~host_providers.types.BrowserService` injected through
 the context.
 """
-from .types import (BrowserUnavailable, OperationCancelled, ProviderError,
+import re
+
+from .types import (BrowserUnavailable, ProviderError,
                     ProviderTimeout, ResolvedLink, TransferMode,
                     TransientProviderError)
 
@@ -50,24 +52,33 @@ _NO_DIRECT_LINK_MESSAGE = (
 def translate_browser_exception(exc):
     """Map one solver exception to the typed provider errors (decision B2).
 
-    The message is preserved verbatim for the user; messages never contain
-    the submitted URL (solver errors already follow that rule).
+    Keep the four known timeout texts. Never echo arbitrary driver details.
     """
     if isinstance(exc, ProviderError):
         return exc  # already typed — never double-wrap
     text = str(exc)
     lowered = text.lower()
     if any(marker in lowered for marker in _TIMEOUT_MARKERS):
-        return ProviderTimeout(text)
+        # Only pass through the legacy messages with their expected variable
+        # fields. Driver failures may contain URLs, headers or local paths.
+        if re.fullmatch(
+                r"FuckingFast did not return a download link after \d+ seconds "
+                r"\(last response: HTTP (?:\d+|None)\)\. The page's check may not have "
+                r"been completed in the browser window\.|"
+                r"(?:Cloudflare Turnstile|DataNodes Turnstile|bzzhr\.to's Cloudflare check) "
+                r"was not completed after \d+ seconds\. Your IP may be flagged, or the "
+                r"check in the browser window wasn't completed\.", text):
+            return ProviderTimeout(text)
+        return ProviderTimeout("The browser check timed out.")
     if any(marker in lowered for marker in _MISSING_BROWSER_MARKERS):
-        return BrowserUnavailable(text)
-    return TransientProviderError(text)
+        return BrowserUnavailable("Could not open the browser. Check your browser installation.")
+    return TransientProviderError("The browser could not resolve the download link.")
 
 
 def solved_to_resolved_link(result, mode):
     """Convert the solver's result dict to a ResolvedLink (decision B2 + 5).
 
-    A missing dict, or a missing/empty ``direct_url``, is a
+    A missing/empty ``direct_url`` in a result dictionary is a
     ProviderTimeout — today this outcome becomes "CAPTCHA Timeout". The
     mode must be the *provider's declared* transfer_mode, so the resolved
     mode cannot contradict the declaration. Credentials stay scoped to
@@ -81,12 +92,12 @@ def solved_to_resolved_link(result, mode):
     if not url:
         raise ProviderTimeout(_NO_DIRECT_LINK_MESSAGE)
     if mode is TransferMode.DIRECT:
-        return ResolvedLink(url=url, mode=TransferMode.DIRECT)
+        return ResolvedLink(url=url, mode=mode)
     # Defensive copies inside ResolvedLink: the solver's live cookie state
     # can never leak into a resolved link after the fact.
     return ResolvedLink(
         url=url,
-        mode=TransferMode.SESSION,
+        mode=mode,
         user_agent=result.get("user_agent") or None,
         cookies=result.get("cookies") or {},
     )
@@ -106,8 +117,15 @@ def resolve_with_browser(url, context, mode):
     except Exception as exc:  # noqa: BLE001 — one translation point by design
         # Cancellation wins over the late error this solver call produced.
         context.check_cancelled()
-        raise translate_browser_exception(exc) from exc
-    link = solved_to_resolved_link(result, mode)
+        if isinstance(exc, ProviderError):
+            raise
+        raise translate_browser_exception(exc) from None
+    context.check_cancelled()
+    try:
+        link = solved_to_resolved_link(result, mode)
+    except (TypeError, ValueError):
+        context.check_cancelled()
+        raise TransientProviderError("The browser returned invalid download details.") from None
     # Cancellation wins over a late successful resolution.
     context.check_cancelled()
     return link

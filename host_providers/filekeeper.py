@@ -1,14 +1,7 @@
 """The FileKeeper form host (design rev 2, §6.4).
 
-Moved verbatim from ``providers.py`` (implementation + ``ResolveError`` +
-``parse_countdown``); the facade re-exports them so the legacy API keeps its
-exact object identity. The only addition is the "before form submission"
-cancellation checkpoint (decision 3), delivered through the existing
-``sleep`` hook: a callback may return ``False`` to stop before the download
-form is posted. Every current caller returns ``None``, which never cancels,
-so behavior is unchanged for them.
-
-Kept Qt-free (stdlib only).
+The facade retains the public sleep hook. The provider also checks the
+worker stop predicate before submitting a form, even with no countdown.
 """
 import html
 import http.cookiejar
@@ -56,6 +49,10 @@ def resolve_form_link(link, sleep=time.sleep, timeout=30):
     (op=download2) and return the redirect target. sleep(seconds) does the
     waiting, so callers can make it stop early on cancel; a sleep callback
     returning False cancels before the form is submitted."""
+    return _resolve_form_link(link, sleep, timeout, check_cancelled=lambda: None)
+
+
+def _resolve_form_link(link, sleep, timeout, check_cancelled):
     jar = http.cookiejar.CookieJar()
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
     headers = {"User-Agent": _BROWSER_UA}
@@ -65,6 +62,7 @@ def resolve_form_link(link, sleep=time.sleep, timeout=30):
         page_url = r.geturl()
         page = r.read().decode("utf-8", "replace")
 
+    check_cancelled()
     info = parse_countdown(page)
     if not info.get("code"):
         raise ResolveError(
@@ -98,6 +96,7 @@ def resolve_form_link(link, sleep=time.sleep, timeout=30):
     }).encode()
     poster = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect)
     request = urllib.request.Request(page_url, data=form, headers={**headers, "Referer": page_url})
+    check_cancelled()
     try:
         with poster.open(request, timeout=timeout) as r:
             location = None
@@ -113,6 +112,7 @@ def resolve_form_link(link, sleep=time.sleep, timeout=30):
 
 
 class FileKeeperProvider:
+    __slots__ = ()
     name = "filekeeper"
     domains = ("filekeeper.net",)
     resolution_kind = ResolutionKind.FORM
@@ -123,16 +123,17 @@ class FileKeeperProvider:
         the direct downloader with no cookies, exactly as today."""
         context.check_cancelled()
         try:
-            direct = resolve_form_link(url, sleep=context.wait, timeout=30)
+            direct = _resolve_form_link(url, context.wait, 30, context.check_cancelled)
+            context.check_cancelled()
+            return ResolvedLink(url=direct, mode=self.transfer_mode)
         except OperationCancelled:
             raise
         except ResolveError as exc:
-            raise FileUnavailable(str(exc)) from exc
-        except Exception as exc:
-            raise TransientProviderError(str(exc)) from exc
-        # Cancellation wins over a late successful resolution.
-        context.check_cancelled()
-        return ResolvedLink(url=direct, mode=TransferMode.DIRECT)
+            context.check_cancelled()
+            raise FileUnavailable(str(exc)) from None
+        except Exception:
+            context.check_cancelled()
+            raise TransientProviderError("FileKeeper could not resolve the download link.") from None
 
 
 FILEKEEPER = FileKeeperProvider()

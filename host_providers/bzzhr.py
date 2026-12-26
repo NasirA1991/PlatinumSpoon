@@ -10,13 +10,14 @@ from .types import ResolutionKind, TransferMode
 
 
 class BzzhrProvider:
+    __slots__ = ()
     name = "bzzhr"
     domains = ("bzzhr.to",)
     resolution_kind = ResolutionKind.BROWSER
     transfer_mode = TransferMode.DIRECT
 
     def resolve(self, url, context):
-        return resolve_with_browser(url, context, TransferMode.DIRECT)
+        return resolve_with_browser(url, context, self.transfer_mode)
 
 
 BZZHR = BzzhrProvider()

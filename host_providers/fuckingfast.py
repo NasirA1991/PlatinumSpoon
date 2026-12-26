@@ -11,13 +11,14 @@ from .types import ResolutionKind, TransferMode
 
 
 class FuckingFastProvider:
+    __slots__ = ()
     name = "fuckingfast"
     domains = ("fuckingfast.co",)
     resolution_kind = ResolutionKind.BROWSER
     transfer_mode = TransferMode.SESSION
 
     def resolve(self, url, context):
-        return resolve_with_browser(url, context, TransferMode.SESSION)
+        return resolve_with_browser(url, context, self.transfer_mode)
 
 
 FUCKINGFAST = FuckingFastProvider()

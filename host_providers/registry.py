@@ -21,46 +21,17 @@ so the existing ``test_providers.py`` matrix keeps passing through the
 facade.
 """
 import re
-import urllib.parse
 
-from .types import UnsupportedLink
+from .types import ResolutionKind, TransferMode, UnsupportedLink, _parse_validated
 
-_HTTP_SCHEMES = ("http", "https")
-# A registrable domain: letters, digits, dots and hyphens, no leading/trailing
-# dot or hyphen. Declared domains never carry a scheme, path or 'www.'.
-_DOMAIN_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
-
-
-def _parse_validated(url):
-    """Parse and validate one input URL (decision 4).
-
-    Raises UnsupportedLink for: non-strings, malformed URLs, non-HTTP(S)
-    schemes, URLs without a host, and invalid (non-numeric or out-of-range)
-    explicit ports. The parsed result is returned with the hostname already
-    lower-cased by urllib.
-    """
-    if not isinstance(url, str):
-        raise UnsupportedLink("The link is not a URL string.")
-    try:
-        parsed = urllib.parse.urlparse(url)
-    except ValueError as exc:
-        raise UnsupportedLink("The link is not a valid URL.") from exc
-    if parsed.scheme.lower() not in _HTTP_SCHEMES:
-        raise UnsupportedLink("Only HTTP(S) links are supported.")
-    if not parsed.hostname:
-        raise UnsupportedLink("The link has no host.")
-    try:
-        parsed.port  # Touching .port validates it (ValueError if malformed).
-    except ValueError as exc:
-        raise UnsupportedLink("The link has an invalid port.") from exc
-    return parsed
+_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
 def _host_key(parsed):
     """The matching key for a parsed URL: lower-cased hostname (port and
     userinfo already dropped by urllib) with a leading 'www.' stripped —
     exactly the legacy ``_host_matches`` normalization."""
-    host = parsed.hostname or ""
+    host = parsed.hostname.removesuffix(".")
     if host.startswith("www."):
         host = host[4:]
     return host
@@ -92,17 +63,17 @@ class ProviderRegistry:
         if not isinstance(domains, (tuple, list)) or not domains:
             raise ValueError(
                 f"Provider {name} needs a non-empty domains tuple.")
-        for kind in ("resolution_kind", "transfer_mode"):
-            if getattr(provider, kind, None) is None:
-                raise ValueError(f"Provider {name} is missing {kind}.")
+        for attr, enum in (("resolution_kind", ResolutionKind), ("transfer_mode", TransferMode)):
+            if not isinstance(getattr(provider, attr, None), enum):
+                raise ValueError(f"Provider {name} requires a valid {attr}.")
         if not callable(getattr(provider, "resolve", None)):
             raise ValueError(f"Provider {name} has no callable resolve().")
         claimed = {}
         for domain in domains:
             if not isinstance(domain, str):
                 raise ValueError(f"Provider {name} has a non-string domain.")
-            key = domain.strip().lower().rstrip(".")
-            if not _DOMAIN_RE.match(key):
+            key = domain.strip().lower().removesuffix(".")
+            if not all(_LABEL.fullmatch(label) for label in key.split(".")):
                 raise ValueError(
                     f"Provider {name} declares an invalid domain: {domain!r}.")
             if key.startswith("www."):

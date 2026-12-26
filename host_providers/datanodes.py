@@ -9,13 +9,14 @@ from .types import ResolutionKind, TransferMode
 
 
 class DataNodesProvider:
+    __slots__ = ()
     name = "datanodes"
     domains = ("datanodes.to",)
     resolution_kind = ResolutionKind.BROWSER
     transfer_mode = TransferMode.SESSION
 
     def resolve(self, url, context):
-        return resolve_with_browser(url, context, TransferMode.SESSION)
+        return resolve_with_browser(url, context, self.transfer_mode)
 
 
 DATANODES = DataNodesProvider()

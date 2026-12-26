@@ -25,6 +25,8 @@ import sys
 import threading
 import time
 import types
+import traceback
+from unittest.mock import patch
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -46,7 +48,7 @@ import providers as legacy
 BROWSER_HOST_LINKS = (
     "https://fuckingfast.co/abc",
     "https://datanodes.to/x",
-    "https://cdn.danodes.to/x".replace("danodes", "datanodes"),
+    "https://cdn.datanodes.to/x",
     "https://bzzhr.to/hj",
 )
 NON_BROWSER_LINKS = (
@@ -71,7 +73,7 @@ def test_registry_matches_exact_hosts_case_www_port_and_subdomains():
         ("https://user@fuckingfast.co/xyz", "fuckingfast"),
         ("https://datanodes.to/xyz", "datanodes"),
         ("https://user@datanodes.to/xyz", "datanodes"),
-        ("https://cdn.danodes.to/x".replace("danodes", "datanodes"), "datanodes"),
+        ("https://cdn.datanodes.to/x", "datanodes"),
         ("https://bzzhr.to/hjcobfz259jz", "bzzhr"),
         ("https://www.filekeeper.net:443/x", "filekeeper"),
         ("https://filekeeper.net/16moao3mygr6/Game.part01.rar", "filekeeper"),
@@ -733,6 +735,119 @@ def test_packaged_modules_share_one_directory():
         os.path.abspath(host_providers.__file__)))
     assert os.path.dirname(os.path.abspath(legacy.__file__)) == package_root
     assert os.path.isfile(os.path.join(package_root, "host_providers", "__init__.py"))
+
+
+def test_cancel_suppresses_late_notifications_and_empty_result():
+    stopped = threading.Event()
+    seen = []
+
+    def finish(url, notify):
+        stopped.set()
+        notify(True)
+        notify(False)
+        return {}
+
+    ctx = WorkerContext(should_cancel=stopped.is_set, notify_user=seen.append,
+                        browser=types.SimpleNamespace(get_direct_link=finish))
+    try:
+        hp.BZZHR.resolve("https://bzzhr.to/test", ctx)
+    except OperationCancelled:
+        assert not seen
+    else:
+        raise AssertionError("cancelled result accepted")
+
+
+def test_zero_countdown_and_late_form_errors_respect_cancel():
+    for code in ("abc", ""):
+        server, gets, posts, url = _mock_form_host(code=code, countdown="0")
+        try:
+            ctx = WorkerContext(should_cancel=lambda: bool(gets))
+            try:
+                hp.FILEKEEPER.resolve(url, ctx)
+            except OperationCancelled:
+                assert gets and not posts
+            else:
+                raise AssertionError("cancelled form submitted")
+        finally:
+            server.shutdown()
+
+    stopped = threading.Event()
+
+    def fail(*args, **kwargs):
+        stopped.set()
+        raise OSError("late network error")
+
+    with patch("host_providers.filekeeper.urllib.request.build_opener", side_effect=fail):
+        try:
+            hp.FILEKEEPER.resolve("https://filekeeper.net/test",
+                                  WorkerContext(should_cancel=stopped.is_set))
+        except OperationCancelled:
+            pass
+        else:
+            raise AssertionError("late failure won over cancellation")
+
+
+def test_untrusted_error_details_stay_out_of_diagnostics():
+    secret = "https://files.example/file?token=private-fixture"
+
+    def fail(*args, **kwargs):
+        raise RuntimeError(secret)
+
+    ctx = WorkerContext(should_cancel=lambda: False,
+                        browser=types.SimpleNamespace(get_direct_link=fail))
+    with patch("host_providers.filekeeper.urllib.request.build_opener", side_effect=fail):
+        for provider in (hp.FILEKEEPER, hp.DATANODES):
+            try:
+                provider.resolve(secret, ctx)
+            except TransientProviderError as exc:
+                assert secret not in str(exc)
+                assert secret not in traceback.format_exc()
+            else:
+                raise AssertionError("unexpected resolution success")
+
+
+def test_input_and_result_validation():
+    for url in ("https://bad host/file.zip", "https://a..example/file.zip",
+                "https://example.com:/f", "https://example.com:0/f",
+                "https://bad\n.example/f", "file:///tmp/archive.zip"):
+        try:
+            default_registry().lookup(url)
+        except UnsupportedLink:
+            pass
+        else:
+            raise AssertionError("invalid input accepted")
+        try:
+            ResolvedLink(url, TransferMode.SESSION)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid result accepted")
+    try:
+        ResolvedLink("https://files.example/x", TransferMode.DIRECT, cookies={"id": "dummy"})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("direct result accepted cookies")
+
+
+def test_registry_rejects_wrong_enum_and_protects_builtin_metadata():
+    for provider in (*default_registry().providers, default_registry().direct):
+        try:
+            provider.transfer_mode = provider.transfer_mode
+        except AttributeError:
+            pass
+        else:
+            raise AssertionError("shared provider is mutable")
+    bad = types.SimpleNamespace(name="bad", domains=("bad.example",),
+                                resolution_kind=TransferMode.DIRECT,
+                                transfer_mode=TransferMode.SESSION,
+                                resolve=lambda *args: None)
+    try:
+        ProviderRegistry().register(bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("registered provider with swapped enum types")
 
 
 if __name__ == "__main__":
