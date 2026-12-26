@@ -109,5 +109,5 @@ labelled `flatpak`. See [packaging](packaging/README.md) for macOS builds,
 
 ## Review notes
 
-The [v1.7.1 project review](docs/review.md) records observed behavior,
+The [v1.7.2 project review](docs/review.md) records observed behavior,
 priorities and the regression checks added after review.

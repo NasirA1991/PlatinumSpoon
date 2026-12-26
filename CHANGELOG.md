@@ -2,7 +2,9 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## [v1.7.2] - 2026-12-26
+
+### Reliability and recovery
 
 - Interrupted parallel transfers now keep their progress records and reject incomplete or inconsistent checkpoints.
 - Downloads preserve existing files by choosing numbered names on conflicts. Older partials without a recorded file identity stay on disk while a new copy downloads.
@@ -11,6 +13,13 @@ All notable changes to this project will be documented in this file.
 - Settings and queue saves use atomic file replacement. Restore checks backup values before applying them.
 - Copied diagnostics omit raw logs, DLC requests use HTTPS and Windows updates verify release checksums.
 - The command line checks resumed ranges and file sizes and reports failures through its exit status.
+
+### User interface
+
+- **Readable checkboxes** — Queue-row checkboxes now have an explicit outline and blue checked state, and dialog checkbox outlines have higher contrast in dark themes so they no longer disappear into the background. Light-theme outlines were strengthened to match; screenshots were regenerated.
+
+### Documentation
+
 - The [user guide](docs/usage.md) and in-app tutorial explain setup, recovery and queue controls.
 
 ## [v1.7.1] - 2026-12-26

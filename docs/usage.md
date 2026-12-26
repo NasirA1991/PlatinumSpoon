@@ -81,7 +81,7 @@ Keep the app running and the computer awake. Windows also offers a wake option. 
 
 ## Backups and local data
 
-Open **Tools → Statistics → Back Up Settings & Stats**. The JSON backup contains preferences and lifetime totals. Copy your downloads and queue history separately. **Restore Backup** replaces saved preferences and totals, so use your own backups and check the save directory after changing computers.
+Open **Tools → Statistics...**, then click **Back Up Settings & Stats...**. The JSON backup contains preferences and lifetime totals. Copy your downloads and queue history separately. **Restore Backup...** replaces saved preferences and totals, so use your own backups and check the save directory after changing computers.
 
 To locate the local files, open your home folder (`%USERPROFILE%` on Windows or `~` on Linux and macOS). Show hidden files if necessary. Close PlatinumSpoon before copying queue data.
 

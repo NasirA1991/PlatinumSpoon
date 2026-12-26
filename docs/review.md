@@ -1,6 +1,6 @@
-# PlatinumSpoon v1.7.1 project review
+# PlatinumSpoon v1.7.2 project review
 
-Reviewed on 2026-12-26 against local commit `acd514d`. The checkout includes one UI change beyond GitHub's `a45a549`. The findings below describe that snapshot. The following changes are in the working tree for the next release.
+Reviewed on 2026-12-26 against local commit `acd514d` (v1.7.1 plus the dark-theme checkbox readability fix). The findings below describe that snapshot. The fixes were merged in PR #3 and shipped in v1.7.2.
 
 **Release recommendation.** Prioritize reliable completion reporting and protection of existing files. A user can recover from a visible transfer error. A false success is harder to detect, particularly when the app immediately extracts a batch or shuts down.
 
@@ -19,9 +19,11 @@ Reviewed on 2026-12-26 against local commit `acd514d`. The checkout includes one
 
 All 91 checks passed on Linux with Python 3.11, 3.13 and 3.14. The [integration checks](../test_reliability.py) use local files, a loopback server, offscreen Qt and simulated service responses. A separate desktop check paused a 16 MiB transfer, reopened the queue and compared the resumed output byte for byte. The published v1.7.1 Windows ZIP also passed verification and extraction on Linux.
 
-Remaining platform checks include native Windows restart and rollback, macOS packaging, live file hosts and a hosted GitHub Actions run. Checksums detect mismatches against the published manifest. They do not establish independent publisher identity.
+Checks outside the automated suite include native Windows restart and rollback, macOS packaging and live file hosts. Checksums detect mismatches against the published manifest. They do not establish independent publisher identity.
 
 ## Original review
+
+The sections below preserve the findings that motivated the v1.7.2 reliability work.
 
 ### What to keep
 

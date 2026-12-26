@@ -616,7 +616,7 @@ from segmented import (
     MIN_SEGMENT, content_range_total,
 )
 
-CURRENT_VERSION = "v1.7.1"
+CURRENT_VERSION = "v1.7.2"
 GITHUB_REPO = "NasirA1991/PlatinumSpoon"
 
 def get_settings_path():

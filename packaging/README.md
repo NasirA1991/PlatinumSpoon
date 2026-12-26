@@ -55,7 +55,7 @@ Dispatching the release workflow on a tag also rebuilds and uploads the release
 assets. Check for an existing release before rerunning it.
 
 ```sh
-gh workflow run release.yml -R NasirA1991/PlatinumSpoon --ref v1.7.1
+gh workflow run release.yml -R NasirA1991/PlatinumSpoon --ref v1.7.2
 gh workflow run aur-git.yml -R NasirA1991/PlatinumSpoon --ref main
 ```
 
@@ -79,7 +79,7 @@ Flatpak builds both consume the portable archive. Flatpak also needs
 `flatpak-builder`, `org.kde.Platform` and `org.kde.Sdk` 6.12.
 
 ```sh
-version=1.7.1
+version=1.7.2
 ./packaging/linux/build-bundle.sh "$version" dist
 ./packaging/appimage/build.sh "$version" dist
 
@@ -98,7 +98,7 @@ folder. Distribute the entire `PlatinumSpoon` directory.
 
 ### macOS
 
-On a Mac, run `./packaging/macos/build-app.sh 1.7.1 dist`, replacing the example
+On a Mac, run `./packaging/macos/build-app.sh 1.7.2 dist`, replacing the example
 version with the one reported by the version check.
 
 ## Screenshots
