@@ -1,0 +1,93 @@
+name: macOS package
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach to (for example v1.7.0)'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+      - name: Install Python build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller playwright
+          python -m playwright install chromium
+      - name: Build macOS app and dmg
+        run: |
+          version="$(sed -n 's/^CURRENT_VERSION = "v\([^"]*\)"/\1/p' platinumspoon.py)"
+          ./packaging/macos/build-app.sh "$version" dist
+      - name: Smoke-test the app bundle
+        run: |
+          set +e
+          QT_QPA_PLATFORM=offscreen "dist/PlatinumSpoon.app/Contents/MacOS/PlatinumSpoon" > /tmp/mac-smoke.log 2>&1 &
+          pid=$!
+          sleep 20
+          if kill -0 "$pid" 2>/dev/null; then
+            kill "$pid" 2>/dev/null
+            sleep 1
+            kill -9 "$pid" 2>/dev/null
+            rc=0
+          else
+            wait "$pid"
+            rc=$?
+          fi
+          set -e
+          cat /tmp/mac-smoke.log
+          if grep -q "Traceback" /tmp/mac-smoke.log; then
+            echo "App crashed on startup" >&2
+            exit 1
+          fi
+          if [ "$rc" -ne 0 ]; then
+            echo "App exited with unexpected status $rc" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: dist/PlatinumSpoon-*-macOS-*
+      - name: Attach macOS artifacts to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Tags are also picked up by the Release workflow, which creates the
+          # release. Wait for it, then upload the DMG/zip and extend checksums.
+          for i in $(seq 1 50); do
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$i" = 50 ]; then
+              echo "Release $TAG was not found; cannot attach macOS artifacts." >&2
+              exit 1
+            fi
+            sleep 15
+          done
+          gh release upload "$TAG" dist/PlatinumSpoon-*-macOS-* \
+            --repo "$GITHUB_REPOSITORY" --clobber
+          gh release download "$TAG" -p SHA256SUMS --dir "$RUNNER_TEMP" \
+            --repo "$GITHUB_REPOSITORY" --clobber || true
+          (cd dist && sha256sum PlatinumSpoon-*-macOS-*) >> "$RUNNER_TEMP/SHA256SUMS"
+          sort -k2 -u -o "$RUNNER_TEMP/SHA256SUMS" "$RUNNER_TEMP/SHA256SUMS"
+          gh release upload "$TAG" "$RUNNER_TEMP/SHA256SUMS" \
+            --repo "$GITHUB_REPOSITORY" --clobber
