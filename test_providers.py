@@ -34,8 +34,8 @@ def test_malformed_never_crashes():
 
 def test_filename_from_link():
     for link, expected in (
-        ("https://fuckingfast.co/abc123#Game_--_fitgirl-repacks.site_--_.part01.rar",
-         "Game_--_fitgirl-repacks.site_--_.part01.rar"),
+        ("https://fuckingfast.co/abc123#Game_--_example-host.example_--_.part01.rar",
+         "Game_--_example-host.example_--_.part01.rar"),
         ("https://github.com/o/r/releases/download/v1/PlatinumSpoon-windows.zip",
          "PlatinumSpoon-windows.zip"),
         ("https://cdn.example.com/files/My%20Game.zip?sig=abc&exp=1", "My Game.zip"),
@@ -54,12 +54,12 @@ def test_filename_never_empty_or_invalid():
 
 
 def test_form_hosts_are_routed_separately():
-    link = "https://filekeeper.net/16moao3mygr6/Game_--_fitgirl-repacks.site_--_.part01.rar"
+    link = "https://filekeeper.net/16moao3mygr6/Game_--_example-host.example_--_.part01.rar"
     assert P.needs_form_resolution(link) is True
     assert P.needs_form_resolution("https://www.filekeeper.net:443/x") is True
     assert P.needs_resolution(link) is False  # no browser solver for it
     assert P.needs_form_resolution("https://notfilekeeper.net/x") is False
-    assert P.filename_from_link(link) == "Game_--_fitgirl-repacks.site_--_.part01.rar"
+    assert P.filename_from_link(link) == "Game_--_example-host.example_--_.part01.rar"
 
 
 def test_bzzhr_goes_through_solver_then_direct_download():
@@ -74,8 +74,8 @@ def test_bzzhr_goes_through_solver_then_direct_download():
 
 def test_filename_from_content_disposition():
     for header, expected in (
-        ("attachment; filename=\"FIRE_AND_ASHES-SteamRIP.com.rar\"; "
-         "filename*=UTF-8''FIRE_AND_ASHES-SteamRIP.com.rar", "FIRE_AND_ASHES-SteamRIP.com.rar"),
+        ("attachment; filename=\"FIRE_AND_ASHES-ExampleHost.example.rar\"; "
+         "filename*=UTF-8''FIRE_AND_ASHES-ExampleHost.example.rar", "FIRE_AND_ASHES-ExampleHost.example.rar"),
         ('attachment; filename="My Game.part01.rar"', "My Game.part01.rar"),
         ("attachment; filename*=UTF-8''%E2%82%AC%20rates.zip", "€ rates.zip"),
         ("attachment; filename=plain.zip", "plain.zip"),

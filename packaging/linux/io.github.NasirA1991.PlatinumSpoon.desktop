@@ -2,11 +2,11 @@
 Type=Application
 Name=PlatinumSpoon
 GenericName=File Host Downloader
-Comment=Bulk downloader for file hosts used by FitGirl Repacks, SteamRIP and similar sites
+Comment=Bulk downloader for supported file hosts and direct links
 Exec=platinumspoon
 Icon=io.github.NasirA1991.PlatinumSpoon
 Terminal=false
 Categories=Network;FileTransfer;
-Keywords=download;downloader;fitgirl;fuckingfast;datanodes;steamrip;bzzhr;
+Keywords=download;downloader;filehost;fuckingfast;datanodes;bzzhr;
 StartupNotify=true
 StartupWMClass=PlatinumSpoon

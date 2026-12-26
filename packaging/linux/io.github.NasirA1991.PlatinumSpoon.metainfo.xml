@@ -4,14 +4,14 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
   <name>PlatinumSpoon</name>
-  <summary>Bulk downloader for file hosts used by repack sites</summary>
+  <summary>Bulk downloader for supported file hosts and direct links</summary>
   <developer id="io.github.nasira1991">
     <name>PlatinumSpoon contributors</name>
   </developer>
   <description>
     <p>
-      PlatinumSpoon is a bulk downloader for file hosts used by FitGirl Repacks, SteamRIP
-      and similar sites. It is a community-maintained fork of SilverSpoon by billysams21.
+      PlatinumSpoon is a bulk downloader for supported file hosts and direct links.
+      It is a community-maintained fork of SilverSpoon by billysams21.
     </p>
     <p>
       It supports FuckingFast, DataNodes, BZZHR and FileKeeper links, handles

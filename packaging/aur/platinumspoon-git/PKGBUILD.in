@@ -3,7 +3,7 @@
 pkgname=platinumspoon-git
 pkgver=1.7.0
 pkgrel=1
-pkgdesc="Bulk downloader for file hosts used by FitGirl Repacks, SteamRIP and similar sites (git)"
+pkgdesc="Bulk downloader for supported file hosts and direct links (git)"
 arch=('any')
 url="https://github.com/@REPO@"
 license=('GPL-3.0-only')

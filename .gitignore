@@ -32,7 +32,6 @@ Thumbs.db
 /flatpak-build/
 /flatpak-repo/
 /packaging/flatpak/bundle/
-FitGirlDownloader.spec
 PlatinumSpoon.spec
 /_internal
 /playwright-chromium

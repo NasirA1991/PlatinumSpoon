@@ -30,7 +30,7 @@ All notable changes to this project will be documented in this file.
 
 * **Stale browser profile locks are cleared** before a new Chromium session starts; orphaned `SingletonLock`/`SingletonSocket` files no longer make launches fail with "Failed to connect to browser".
 * **Cleaner solver shutdown:** pending asyncio tasks are cancelled and an awaitable browser stop is given a timeout with a process-kill fallback, avoiding zombie browsers and shutdown hangs.
-* **macOS browser discovery:** the solver finds the bundled Playwright Chromium `.app`, the macOS Playwright cache (`~/Library/Caches/ms-playwright`) and system Chrome/Chromium/Edge/Brave in `/Applications`. The release app bundles Chromium, so all resolver hosts work on macOS.
+* **macOS browser discovery:** the solver finds the bundled Playwright Chromium `.app`, the macOS Playwright cache (`~/Library/Caches/ms-playwright`) and system Chrome/Chromium/Edge/Brave in `/Applications`. The macOS app builder bundles Chromium, so all resolver hosts work there once packaged.
 * **Windows updater:** release lookups now select the Windows zip asset specifically (so a macOS zip in the same release can't be chosen), and the update/restart logic uses the new executable name.
 * **Legacy migration:** first launch copies `~/.silverspoon_settings.json` and `~/.silverspoon_history.json` to the new `~/.platinumspoon_*` names.
 
@@ -44,9 +44,9 @@ All notable changes to this project will be documented in this file.
 
 * **Linux:** AppImage (pinned appimagetool/runtime), Flatpak (org.kde.Platform 6.12), portable tarball (PyInstaller + Chromium + static 7-Zip) and source tarball.
 * **Windows:** portable zip with PyInstaller onedir, bundled Chromium and 7-Zip.
-* **macOS:** `.dmg` + zipped `.app` (x86_64; runs on Apple Silicon via Rosetta 2), with bundled Chromium, 7-Zip and icon.
+* **macOS (paused):** `packaging/macos/build-app.sh` builds an x86_64 `.app`/DMG (runs on Apple Silicon via Rosetta 2) with bundled Chromium, 7-Zip and icon. The hosted macOS workflow is currently disabled by default because GitHub's macOS runners are capacity-constrained; set `MACOS_ENABLED=true` and dispatch it manually to re-enable.
 * **AUR:** `platinumspoon-bin` (release tarball) and `platinumspoon-git` (tracks `main`), published by the workflows when `AUR_ENABLED` and the AUR secrets are configured.
-* **Release workflow:** runs on tags and manual dispatch; tests must pass before building; smoke-tests the Linux bundle/AppImage/Flatpak; attaches `SHA256SUMS`; generates release notes from this changelog; publishes the AUR binary package on tags. The macOS DMG/zip is built by a separate `macOS package` workflow and attached to the same release.
+* **Workflows split by task:** `CI` runs the tests; `Release` builds the source tarball, Linux bundle/AppImage/Flatpak and Windows zip, attaches `SHA256SUMS`, writes release notes from this changelog and publishes the AUR binary package; `Flatpak validation` checks the Flatpak on demand or on a labelled PR; `Publish AUR (git)` updates the git package on `main`; the `macOS package` workflow is manual-only and disabled by default.
 * **Tests:** CI installs `cryptography` for the DLC/link-file tests; new tests cover the Content-Range parser.
 * **Docs:** rewritten README, packaging guide, maintainer notes and refreshed screenshots.
 
@@ -59,7 +59,7 @@ All notable changes to this project will be documented in this file.
 ## [v1.6.0] - 2026-10-17
 
 ### New Features
-* **BZZHR (`bzzhr.to`) Support**: BZZHR links get through the site's Cloudflare check with the built-in solver (the browser pops up only if the check needs a click), then download with the direct downloader: multiple connections and resume. Uploads bzzhr only serves to visitors from the uploader's site (e.g. SteamRIP) are reopened with that site as the referrer, as a click there would. BZZHR links carry no file name, so the name the server sends is used (and kept across restarts) instead of the link's ID.
+* **BZZHR (`bzzhr.to`) Support**: BZZHR links get through the site's Cloudflare check with the built-in solver (the browser pops up only if the check needs a click), then download with the direct downloader: multiple connections and resume. Uploads bzzhr only serves to visitors from the uploader's partner site are reopened with that site as the referrer, as a click there would. BZZHR links carry no file name, so the name the server sends is used (and kept across restarts) instead of the link's ID.
 * **Multi-Connection Downloads**: Direct links (FileKeeper and any plain download URL) are fetched over several parallel connections when the server supports it — 4 by default, set under `File -> Settings -> Connections per Download` (1 turns it off). Each connection writes its own part straight into one file (sparse on Windows, so there's no slow pre-allocation or merge step), idle connections take over half of a slower one's remaining work, and progress is saved beside the file so pause and app restarts resume every part where it stopped. Hosts that refuse extra connections are handled by carrying on with fewer; the global bandwidth limit now also applies to direct downloads.
 * **FileKeeper (`filekeeper.net`) Support**: FileKeeper links are resolved automatically over plain HTTP (no browser): PlatinumSpoon waits out the host's countdown, requests the direct link the way the page's "Free download" button does, and downloads it with resume/pause/progress. A fresh link is fetched every time a download starts or resumes, so expired links don't get stuck; files that need a CAPTCHA or password fail with a clear message.
 * **Extraction Progress Bar**: Auto-extraction and "Extract Now" show live progress in the task and batch rows (a violet bar, so it reads differently from a download). Folders with several archives are weighted by unpacked size so the bar moves evenly.
@@ -120,7 +120,7 @@ All notable changes to this project will be documented in this file.
 ### Fixes & Improvements
 * **Resume Paused Stability**: Fixed a bug where a task could become stuck in a "Pausing..." state if the application was closed during a transition, and allowed "CAPTCHA Timeout" states to properly resume via the Start button.
 * **Stable Speed & ETA**: Replaced per-chunk speed swings with a 3-second rolling average, yielding much more accurate ETA calculations for files and batches.
-* **Smart Folder Names**: Improved the default folder naming logic when adding new links, automatically trimming out generic fitgirl prefixes.
+* **Smart Folder Names**: Improved the default folder naming logic when adding new links, automatically trimming out generic site-name prefixes.
 
 ## [v1.3.0] - 2026-07-17
 

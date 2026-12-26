@@ -35,8 +35,7 @@ Extra fixes and features:
 - Direct-link copy actions (context menu + **Copy Links** button).
 - Navy / Coffee / Plum themes (from
   [srmtjpg/SilverSpoon-Enhanced](https://github.com/srmtjpg/SilverSpoon-Enhanced)).
-- macOS browser discovery + packaging, Windows portable packaging, Linux
-  AppImage / Flatpak / tarball, AUR `platinumspoon-bin` and `platinumspoon-git`.
+- macOS browser discovery plus a macOS app/DMG build script (the hosted workflow is paused — see below), Windows portable packaging, Linux AppImage / Flatpak / tarball, AUR `platinumspoon-bin` and `platinumspoon-git`.
 - Rebranding, settings/history migration, new icon, rewritten docs and
   screenshots.
 
@@ -76,9 +75,13 @@ conflicts carefully, run the tests, and update `CHANGELOG.md`.
 4. Commit and push `main`.
 5. Push a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
-The `Release` workflow tests, builds all packages, publishes the GitHub release
-and (when enabled) updates `platinumspoon-bin` on the AUR. `main` pushes update
-`platinumspoon-git`.
+The `Release` workflow builds the Linux/Windows packages and publishes the
+GitHub release; CI runs the tests on every push and tag. `main` pushes update
+`platinumspoon-git`, and (when enabled) `platinumspoon-bin` on tags. The
+`Flatpak validation` workflow can build the Flatpak on demand or on a PR labelled
+`flatpak`. The `macOS package` workflow is manual-only and disabled unless the
+repository variable `MACOS_ENABLED` is `true` — GitHub's hosted macOS runners are
+heavily capacity-constrained and were blocking releases.
 
 ## AUR configuration
 

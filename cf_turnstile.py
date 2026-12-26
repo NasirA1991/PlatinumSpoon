@@ -362,7 +362,7 @@ class TurnstileSolver:
         except Exception:
             page_url = ""
 
-        # bzzhr.to may send the browser to the uploader's site (e.g. steamrip.com);
+        # bzzhr.to may send the browser to the uploader's partner site;
         # _resolve_bzzhr_async handles that, so it isn't a hijack there.
         if not (page_url.startswith("https://fuckingfast.co/") or "datanodes.to" in page_url
                 or "bzzhr.to" in page_url or ("bzzhr.to" in link and page_url.startswith("http"))):
@@ -743,8 +743,8 @@ class TurnstileSolver:
                 break
             if state.get("origin") and state["origin"] != link_origin:
                 # bzzhr only serves a partner's upload to visitors coming from
-                # the partner's site; anyone else is sent there (seen: SteamRIP
-                # files -> steamrip.com). Come back the way a click on that site
+                # the partner's site; anyone else is sent there (seen: uploader
+                # pages -> partner site). Come back the way a click on that site
                 # would, with it as the referrer.
                 if partner:
                     raise RuntimeError(

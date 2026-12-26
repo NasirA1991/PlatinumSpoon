@@ -70,7 +70,7 @@ def test_list_extract_and_detect_with_7z():
             f.write(os.urandom(3_000_000))
         with open(os.path.join(src, "sub", "small.txt"), "wb") as f:
             f.write(b"hello")
-        # Multi-volume, like a split repack (Game.7z.001, .002, ...).
+        # Multi-volume, like a split archive (Game.7z.001, .002, ...).
         subprocess.run([SEVEN_ZIP, "a", "-mx0", "-v1m", os.path.join(d, "Game.7z"), "."],
                        cwd=src, check=True, capture_output=True)
         first = os.path.join(d, "Game.7z.001")

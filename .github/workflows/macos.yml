@@ -1,8 +1,9 @@
 name: macOS package
 
+# Temporarily disabled: GitHub's hosted macOS runners are heavily
+# capacity-constrained and were blocking releases. Builds run only on manual
+# dispatch when the repository variable MACOS_ENABLED is set to true.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
@@ -18,6 +19,7 @@ concurrency:
 
 jobs:
   macos:
+    if: vars.MACOS_ENABLED == 'true'
     runs-on: macos-15-intel
     timeout-minutes: 45
     steps:

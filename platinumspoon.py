@@ -1925,7 +1925,9 @@ class MainWindow(QMainWindow):
             suggested = match.group(1).strip('._-')
         else:
             suggested = filename.rsplit('.', 1)[0]
-        return suggested.replace('_--_fitgirl-repacks.site', '').replace('_--_', ' ').replace('_', ' ').strip()
+        # Drop a site-name marker such as `_--_example-host.example` from the name.
+        suggested = re.sub(r'_+-_+[^_\s]+\.[A-Za-z]{2,}', '', suggested)
+        return suggested.replace('_--_', ' ').replace('_', ' ').strip()
 
     def _on_links_loaded(self, packages, errors):
         QApplication.restoreOverrideCursor()
@@ -1994,8 +1996,7 @@ class MainWindow(QMainWindow):
     def show_about_dialog(self):
         QMessageBox.about(self, "About PlatinumSpoon",
             f"<h3>PlatinumSpoon {CURRENT_VERSION}</h3>"
-            "<p>A fast bulk downloader for file hosts used by FitGirl Repacks, "
-            "SteamRIP and similar sites.</p>"
+            "<p>A fast bulk downloader for supported file hosts and direct links.</p>"
             "<p>PlatinumSpoon is a community-maintained fork of "
             "<a href='https://github.com/billysams21/SilverSpoon'>SilverSpoon</a> "
             "by billysams21.</p>"

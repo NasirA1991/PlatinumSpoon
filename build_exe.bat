@@ -4,7 +4,7 @@ echo This can take several minutes and produces a large folder.
 echo.
 
 taskkill /f /im PlatinumSpoon.exe >nul 2>&1
-powershell -NoProfile -Command "Get-Process -Name 'chrome*' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*FitGirlDownloader*' } | Stop-Process -Force -ErrorAction SilentlyContinue"
+powershell -NoProfile -Command "Get-Process -Name 'chrome*' -ErrorAction SilentlyContinue | Where-Object { $_.Path -like '*PlatinumSpoon*' } | Stop-Process -Force -ErrorAction SilentlyContinue"
 
 pyinstaller --noconfirm --clean --noconsole --onedir --icon="PlatinumSpoon.ico" --add-binary "7z.exe;." --add-binary "7z.dll;." --add-data "PlatinumSpoon.ico;." --add-data "PlatinumSpoon.png;." --add-data "theme_assets;theme_assets" --copy-metadata "curl_cffi" --exclude-module "cv2" --exclude-module "numpy" --exclude-module "matplotlib" --exclude-module "scipy" --exclude-module "pandas" --exclude-module "torch" --exclude-module "torchvision" --exclude-module "IPython" --exclude-module "PIL" --exclude-module "Pillow" --exclude-module "tkinter" --exclude-module "unittest" --exclude-module "pytest" --exclude-module "PyQt6.QtPdf" --exclude-module "PyQt6.QtNetwork" --name "PlatinumSpoon" platinumspoon.py
 if errorlevel 1 goto :error

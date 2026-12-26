@@ -128,32 +128,24 @@ def build_main_window():
     """Screenshot 1: queue with mixed batch states and the new Added column."""
     win = new_window()
     # Active batch (deep-blue parent bar).
-    add_task(win, "MARVEL Tokon Fighting Souls",
-             "MARVEL_Tokon_Fighting_Souls_--_fitgirl-repacks.site_--_.part01.rar",
+    add_task(win, "Linux ISOs", "Linux1.iso",
              "Downloading", 2 * GB, int(1.15 * GB), speed=18.4, added_minutes=2, selected=True)
-    add_task(win, "MARVEL Tokon Fighting Souls",
-             "MARVEL_Tokon_Fighting_Souls_--_fitgirl-repacks.site_--_.part02.rar",
+    add_task(win, "Linux ISOs", "Linux2.iso",
              "Pending", 2 * GB, int(0.40 * GB), added_minutes=2, selected=True)
-    add_task(win, "MARVEL Tokon Fighting Souls",
-             "MARVEL_Tokon_Fighting_Souls_--_fitgirl-repacks.site_--_.part03.rar",
+    add_task(win, "Linux ISOs", "Linux3.iso",
              "Queued", 2 * GB, 0, added_minutes=2, selected=True)
     # Completed batches (dark-green parent bars).
-    add_task(win, "Qliphan in Providences Shadow",
-             "Qliphan_in_Providences_Shadow_--_fitgirl-repacks.site_--_.rar",
+    add_task(win, "Linux ISO Archive", "Linux4.iso",
              "Completed", int(1.0 * GB), int(1.0 * GB), added_minutes=48)
-    add_task(win, "Dragon Shelter",
-             "Dragon_Shelter_--_fitgirl-repacks.site_--_.rar",
+    add_task(win, "Project Files", "Project1.zip",
              "Completed", int(425 * MB), int(425 * MB), added_minutes=95)
     # Another active batch, queued behind the first.
-    add_task(win, "God of War III Remastered",
-             "God_of_War_III_Remastered_--_fitgirl-repacks.site_--_.part01.rar",
+    add_task(win, "Linux ISO Collection", "Linux5.iso",
              "Downloading", 2 * GB, int(1.57 * GB), speed=22.3, added_minutes=130, selected=True)
-    add_task(win, "God of War III Remastered",
-             "God_of_War_III_Remastered_--_fitgirl-repacks.site_--_.part02.rar",
+    add_task(win, "Linux ISO Collection", "Linux6.iso",
              "Pending", 2 * GB, int(0.26 * GB), added_minutes=130, selected=True)
     # Error batch (shows the error colour).
-    add_task(win, "The Last of Us Part II Remastered",
-             "The_Last_of_Us_Part_II_Remastered_--_fitgirl-repacks.site_--_.part01.rar",
+    add_task(win, "Backup Downloads", "Backup1.zip",
              "Error", 2 * GB, 0, added_minutes=185,
              error="Download request failed. Server returned HTTP 403.")
     for i in range(win.tree.topLevelItemCount()):
@@ -166,13 +158,13 @@ def build_main_window():
 
 
 def build_ingest_window():
-    """Screenshot 2: paste/import area."""
+    """Screenshot 2: paste/import area with neutral example links."""
     win = new_window()
     win.text_links.setPlainText(
-        "https://fuckingfast.co/qf81x6ahztk3#God_of_War_III_Remastered_--_fitgirl-repacks.site_--_.part01.rar\n"
-        "https://fuckingfast.co/9kukiv1gu38l#God_of_War_III_Remastered_--_fitgirl-repacks.site_--_.part02.rar\n"
-        "https://fuckingfast.co/q71gj1udvadk#God_of_War_III_Remastered_--_fitgirl-repacks.site_--_.part03.rar\n"
-        "https://fuckingfast.co/cpk2sv6m5n20#God_of_War_III_Remastered_--_fitgirl-repacks.site_--_.part04.rar"
+        "https://fuckingfast.co/a1b2c3d4e5f6#Linux1.iso\n"
+        "https://fuckingfast.co/b2c3d4e5f6a7#Linux2.iso\n"
+        "https://fuckingfast.co/c3d4e5f6a7b8#Linux3.iso\n"
+        "https://fuckingfast.co/d4e5f6a7b8c9#Linux4.iso"
     )
     win.show()
     settle(win)
@@ -183,27 +175,22 @@ def build_ingest_window():
 def build_expanded_window():
     """Screenshot 3: expanded batch with mixed task states and progress colours."""
     win = new_window()
-    folder = "God of War III Remastered"
-    add_task(win, folder,
-             "God_of_War_III_Remastered_--_fitgirl-repacks.site_--_.part01.rar",
-             "Downloading", 2 * GB, int(1.57 * GB), speed=22.3, added_minutes=4, selected=True)
-    add_task(win, folder,
-             "God_of_War_III_Remastered_--_fitgirl-repacks.site_--_.part02.rar",
-             "Pending", 2 * GB, int(0.26 * GB), added_minutes=4, selected=True)
-    add_task(win, folder,
-             "God_of_War_III_Remastered_--_fitgirl-repacks.site_--_.part03.rar",
-             "Pending", 2 * GB, int(0.18 * GB), added_minutes=4, selected=True)
-    add_task(win, folder,
-             "God_of_War_III_Remastered_--_fitgirl-repacks.site_--_.part04.rar",
-             "Pending", 2 * GB, 0, added_minutes=4, selected=True)
-    add_task(win, folder,
-             "God_of_War_III_Remastered_--_fitgirl-repacks.site_--_.part05.rar",
-             "Pending", 2 * GB, 0, added_minutes=4, selected=True)
-    add_task(win, folder, "fg-optional-bonus-videos.part1.rar", "Paused", int(500 * MB), 0)
-    add_task(win, folder, "fg-optional-bonus-videos.part2.rar", "Paused", int(500 * MB), 0)
-    add_task(win, folder, "fg-optional-bonus-videos.part3.rar", "Paused", int(500 * MB), 0)
-    add_task(win, "Dragon Shelter", "Dragon_Shelter_--_fitgirl-repacks.site_--_.rar",
-             "Completed", int(425 * MB), int(425 * MB), added_minutes=95)
+    folder = "Linux ISO Collection"
+    add_task(win, folder, "Linux1.iso", "Downloading", 2 * GB, int(1.57 * GB),
+             speed=22.3, added_minutes=4, selected=True)
+    add_task(win, folder, "Linux2.iso", "Pending", 2 * GB, int(0.26 * GB),
+             added_minutes=4, selected=True)
+    add_task(win, folder, "Linux3.iso", "Pending", 2 * GB, int(0.18 * GB),
+             added_minutes=4, selected=True)
+    add_task(win, folder, "Linux4.iso", "Pending", 2 * GB, 0,
+             added_minutes=4, selected=True)
+    add_task(win, folder, "Linux5.iso", "Pending", 2 * GB, 0,
+             added_minutes=4, selected=True)
+    add_task(win, folder, "Extra1.bin", "Paused", int(500 * MB), 0)
+    add_task(win, folder, "Extra2.bin", "Paused", int(500 * MB), 0)
+    add_task(win, folder, "Extra3.bin", "Paused", int(500 * MB), 0)
+    add_task(win, "Project Files", "Project1.zip", "Completed",
+             int(425 * MB), int(425 * MB), added_minutes=95)
     win.tree.topLevelItem(0).setExpanded(True)
     win.tree.topLevelItem(1).setExpanded(False)
     win.tree.setColumnWidth(0, 380)

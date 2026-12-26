@@ -13,7 +13,7 @@ First off, thank you for considering contributing to PlatinumSpoon! It's people 
 * Follow the existing code style and conventions.
 * Keep commits atomic and write clear, concise commit messages.
 * Avoid new dependencies unless necessary; if you add one, update `requirements.txt` and the packaging scripts.
-* No local compilation is needed: GitHub Actions builds every package (Linux, Windows, macOS) and runs the tests.
+* No local compilation is needed: GitHub Actions runs the tests and builds the Linux and Windows packages (the macOS workflow is currently paused).
 
 ### 3. Testing
 * Run the headless suite before pushing:
@@ -42,4 +42,4 @@ First off, thank you for considering contributing to PlatinumSpoon! It's people 
 * Open a new issue with steps to reproduce, expected vs. actual behaviour, OS and app version, and relevant log lines (`~/.platinumspoon.log`).
 
 ### 7. Releases (maintainers)
-See [MAINTAINING.md](MAINTAINING.md) and [packaging/README.md](packaging/README.md). In short: bump the version sources, add the changelog section, push `main`, then push a `v<version>` tag. GitHub Actions tests, builds the Linux/Windows/macOS packages, creates the release, attaches checksums and publishes to the AUR when enabled.
+See [MAINTAINING.md](MAINTAINING.md) and [packaging/README.md](packaging/README.md). In short: bump the version sources, add the changelog section, push `main`, then push a `v<version>` tag. GitHub Actions runs the tests, builds the Linux/Windows packages, creates the release, attaches checksums and publishes to the AUR when enabled. The Flatpak validation workflow can be dispatched manually or triggered with the `flatpak` PR label.
