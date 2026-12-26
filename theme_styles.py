@@ -255,6 +255,35 @@ QTreeWidget::item:selected {
     color: #ffffff;
 }
 
+QTreeWidget::indicator {
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    border: 1px solid #6e7681;
+    background-color: #0a0c0f;
+}
+
+QTreeWidget::indicator:hover {
+    border: 1px solid #58a6ff;
+}
+
+QTreeWidget::indicator:checked {
+    background-color: #1f6feb;
+    border: 1px solid #58a6ff;
+    image: url("__CHECK_WHITE__");
+}
+
+QTreeWidget::indicator:disabled {
+    border: 1px solid #21262d;
+    background-color: #161b22;
+}
+
+QTreeWidget::indicator:checked:disabled {
+    background-color: #21262d;
+    border: 1px solid #30363d;
+    image: url("__CHECK_GREY_DARK__");
+}
+
 QHeaderView::section {
     background-color: #14171d;
     color: #7d8590;
@@ -287,7 +316,7 @@ QCheckBox::indicator {
     width: 14px;
     height: 14px;
     border-radius: 2px;
-    border: 1px solid #303746;
+    border: 1px solid #6e7681;
     background-color: #0a0c0f;
 }
 
@@ -708,6 +737,35 @@ QTreeWidget::item:selected {
     color: #0969da;
 }
 
+QTreeWidget::indicator {
+    width: 14px;
+    height: 14px;
+    border-radius: 2px;
+    border: 1px solid #8c959f;
+    background-color: #ffffff;
+}
+
+QTreeWidget::indicator:hover {
+    border: 1px solid #0969da;
+}
+
+QTreeWidget::indicator:checked {
+    background-color: #0969da;
+    border: 1px solid #0969da;
+    image: url("__CHECK_WHITE__");
+}
+
+QTreeWidget::indicator:disabled {
+    border: 1px solid #e1e4e8;
+    background-color: #f6f8fa;
+}
+
+QTreeWidget::indicator:checked:disabled {
+    background-color: #d0d7de;
+    border: 1px solid #d0d7de;
+    image: url("__CHECK_GREY__");
+}
+
 QHeaderView::section {
     background-color: #f6f8fa;
     color: #57606a;
@@ -740,7 +798,7 @@ QCheckBox::indicator {
     width: 14px;
     height: 14px;
     border-radius: 2px;
-    border: 1px solid #d0d7de;
+    border: 1px solid #8c959f;
     background-color: #ffffff;
 }
 
