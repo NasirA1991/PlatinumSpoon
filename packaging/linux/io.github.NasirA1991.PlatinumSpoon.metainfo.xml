@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.NasirA1991.PlatinumSpoon</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>PlatinumSpoon</name>
+  <summary>Bulk downloader for file hosts used by repack sites</summary>
+  <developer id="io.github.NasirA1991">
+    <name>PlatinumSpoon contributors</name>
+  </developer>
+  <description>
+    <p>
+      PlatinumSpoon is a bulk downloader for file hosts used by FitGirl Repacks, SteamRIP
+      and similar sites. It is a community-maintained fork of SilverSpoon by billysams21.
+    </p>
+    <p>
+      It supports FuckingFast, DataNodes, BZZHR and FileKeeper links, handles
+      Cloudflare/Turnstile challenges, and provides multi-connection resumable downloads,
+      queues, scheduling, DLC/link-file import and automatic archive extraction.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.NasirA1991.PlatinumSpoon.desktop</launchable>
+  <url type="homepage">https://github.com/NasirA1991/PlatinumSpoon</url>
+  <url type="bugtracker">https://github.com/NasirA1991/PlatinumSpoon/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Download queue</caption>
+      <image>https://raw.githubusercontent.com/NasirA1991/PlatinumSpoon/main/assets/screenshot1.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="1.7.0" date="2026-12-26"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -2,23 +2,72 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v1.7.0] - 2026-12-26
 
-### New Features
-* **Drop Any Link File**: Drag one or more files onto the window and SilverSpoon works out the format from the file's contents, pulls out the links and adds them to the queue. Supports JDownloader `.dlc` containers (decrypted with a key fetched from JDownloader's DLC service, so it needs an internet connection) and any text-like file with links in it: `.txt`, `.html`, `.json`, `.csv`, `.url`. A DLC is recognised even if renamed. One package asks for the batch folder name (pre-filled); several files or packages each get their own folder. Duplicates already in the queue are skipped, and files that can't be read are listed in the summary. `File -> Import Links from File...` still works (`.txt` fills the text box as before; other files are queued directly) and `File -> Import DLC Container...` was added. Adds the `cryptography` dependency.
+### Highlights
+
+**PlatinumSpoon** is the new name of this community-maintained fork of SilverSpoon. It is based on upstream v1.6.0 and gathers the community pull requests that made sense, the download-integrity fixes, and cross-platform packages built entirely by GitHub Actions. Existing SilverSpoon settings and history are copied to the new `~/.platinumspoon_*` files on first launch.
+
+### Merged upstream pull requests
+
+* **FuckingFast click-based solving, browser retries and cleanup (#53):** when the host page shows the htmx DOWNLOAD link (no classic Turnstile widget), the solver clicks it, reads the `HX-Redirect` header and never lets the browser download the file. Popup attempts are blocked. A failed browser start is retried up to three times, stray browsers holding the profile are killed, and the unclear "Bundled Playwright Chromium was not found" error was replaced with actionable browser instructions.
+* **Newer nodriver compatibility (#54):** `tab.evaluate()` results are unwrapped whether nodriver returns a plain value or a `RemoteObject`, so the URL check and FuckingFast fetch no longer fail with "Tab hijacked" or "Unexpected fetch result type".
+* **Linux Brave detection and clearer browser errors (#55):** Arch's `brave-bin` package (and the Brave snap) install `brave`, not `brave-browser`; both names plus the official Brave tarball path are now probed.
+* **UI improvements (#52):** right-click the queue header to switch size units (Auto/KB/MB/GB/TB, saved in settings); a sortable **Added** column on batch rows; distinct progress-bar colours for parent vs. child rows; the Live Status card sits in a resizable splitter; the speed graph keeps about 60 seconds of history.
+* **DLC container and link-file import (#37):** drag and drop or import JDownloader `.dlc` containers (decrypted through JDownloader's key service; needs internet) and any text-like link file (`.txt`, `.html`, `.json`, `.csv`, `.url`, ...). One-package imports ask for the folder name, duplicates are skipped, and `File -> Import DLC Container...` was added. Adds the `cryptography` dependency.
+* **Headless updater tests (#39):** unit tests for version parsing/comparison.
+
+### Download integrity
+
+* **Resume offset validation:** a `206` response is only appended when its `Content-Range` starts at the requested offset; if the server sends the whole file from byte 0 the download restarts cleanly instead of appending a duplicate copy. Impossible offsets remove the corrupt partial and fail with a clear message (issues #43 and #47).
+* **Final-size verification:** both the urllib and curl download paths compare the final on-disk size with the expected total before marking a file **Completed**; short files keep their partial for resume, oversized files are treated as corrupt and removed.
+* **HTTP 416 handling:** uses the server's total (`bytes */total`) instead of trusting the local file size, so full or oversized partials are handled correctly.
+* **Progress never passes 100%.**
+* **Fragment-free `/go` headers:** FuckingFast verification requests strip the `#filename` fragment from `HX-Current-URL`/`Referer`.
+* **Packaged 7-Zip lookup:** the app now finds a bundled `7zz` next to the frozen executable, so the Linux tarball/AppImage/Flatpak and macOS app extract archives without system 7-Zip.
+
+### Solver & platform support
+
+* **Stale browser profile locks are cleared** before a new Chromium session starts; orphaned `SingletonLock`/`SingletonSocket` files no longer make launches fail with "Failed to connect to browser".
+* **Cleaner solver shutdown:** pending asyncio tasks are cancelled and an awaitable browser stop is given a timeout with a process-kill fallback, avoiding zombie browsers and shutdown hangs.
+* **macOS browser discovery:** the solver finds the bundled Playwright Chromium `.app`, the macOS Playwright cache (`~/Library/Caches/ms-playwright`) and system Chrome/Chromium/Edge/Brave in `/Applications`. The release app bundles Chromium, so all resolver hosts work on macOS.
+* **Windows updater:** release lookups now select the Windows zip asset specifically (so a macOS zip in the same release can't be chosen), and the update/restart logic uses the new executable name.
+* **Legacy migration:** first launch copies `~/.silverspoon_settings.json` and `~/.silverspoon_history.json` to the new `~/.platinumspoon_*` names.
+
+### New features in this fork
+
+* **Copy Direct Links:** resolved URLs are stored on each task; right-click → **Copy Direct Link**, or press **Copy Links** to copy every resolved link (one per line).
+* **Three new themes:** Navy, Coffee and Plum join Dark and Light (from SilverSpoon Enhanced).
+* **New icon and branding:** PlatinumSpoon name, app ID `io.github.NasirA1991.PlatinumSpoon`, new rounded platinum-spoon icon, and fresh screenshots.
+
+### Packaging & CI
+
+* **Linux:** AppImage (pinned appimagetool/runtime), Flatpak (org.kde.Platform 6.12), portable tarball (PyInstaller + Chromium + static 7-Zip) and source tarball.
+* **Windows:** portable zip with PyInstaller onedir, bundled Chromium and 7-Zip.
+* **macOS:** arm64 and x86_64 `.dmg` + zipped `.app`, with bundled Chromium, 7-Zip and icon.
+* **AUR:** `platinumspoon-bin` (release tarball) and `platinumspoon-git` (tracks `main`), published by the workflows when `AUR_ENABLED` and the AUR secrets are configured.
+* **Release workflow:** runs on pushes to `main`, tags and manual dispatch; tests must pass before building; smoke-tests the Linux bundle/AppImage/Flatpak and macOS app; attaches `SHA256SUMS`; generates release notes from this changelog; publishes the AUR binary package on tags.
+* **Tests:** CI installs `cryptography` for the DLC/link-file tests; new tests cover the Content-Range parser.
+* **Docs:** rewritten README, packaging guide, maintainer notes and refreshed screenshots.
+
+### Fixes & improvements
+
+* Clearer error when the solver cannot start, with actionable next steps (#53).
+* **View → Themes** now lists all five themes; the settings dialog offers them too.
+* No regressions to extraction, scheduler or updater; all headless tests pass.
 
 ## [v1.6.0] - 2026-10-17
 
 ### New Features
 * **BZZHR (`bzzhr.to`) Support**: BZZHR links get through the site's Cloudflare check with the built-in solver (the browser pops up only if the check needs a click), then download with the direct downloader: multiple connections and resume. Uploads bzzhr only serves to visitors from the uploader's site (e.g. SteamRIP) are reopened with that site as the referrer, as a click there would. BZZHR links carry no file name, so the name the server sends is used (and kept across restarts) instead of the link's ID.
 * **Multi-Connection Downloads**: Direct links (FileKeeper and any plain download URL) are fetched over several parallel connections when the server supports it — 4 by default, set under `File -> Settings -> Connections per Download` (1 turns it off). Each connection writes its own part straight into one file (sparse on Windows, so there's no slow pre-allocation or merge step), idle connections take over half of a slower one's remaining work, and progress is saved beside the file so pause and app restarts resume every part where it stopped. Hosts that refuse extra connections are handled by carrying on with fewer; the global bandwidth limit now also applies to direct downloads.
-* **FileKeeper (`filekeeper.net`) Support**: FileKeeper links are resolved automatically over plain HTTP (no browser): SilverSpoon waits out the host's countdown, requests the direct link the way the page's "Free download" button does, and downloads it with resume/pause/progress. A fresh link is fetched every time a download starts or resumes, so expired links don't get stuck; files that need a CAPTCHA or password fail with a clear message.
+* **FileKeeper (`filekeeper.net`) Support**: FileKeeper links are resolved automatically over plain HTTP (no browser): PlatinumSpoon waits out the host's countdown, requests the direct link the way the page's "Free download" button does, and downloads it with resume/pause/progress. A fresh link is fetched every time a download starts or resumes, so expired links don't get stuck; files that need a CAPTCHA or password fail with a clear message.
 * **Extraction Progress Bar**: Auto-extraction and "Extract Now" show live progress in the task and batch rows (a violet bar, so it reads differently from a download). Folders with several archives are weighted by unpacked size so the bar moves evenly.
-* **Skip Already-Extracted Archives**: Before auto-extracting, SilverSpoon checks the archive contents against the folder. If every file is already there with the right size (extracted earlier, outside the app, or before the history was reset), the batch is simply marked **Extracted** instead of being unpacked again. A partial or interrupted extraction is still redone.
+* **Skip Already-Extracted Archives**: Before auto-extracting, PlatinumSpoon checks the archive contents against the folder. If every file is already there with the right size (extracted earlier, outside the app, or before the history was reset), the batch is simply marked **Extracted** instead of being unpacked again. A partial or interrupted extraction is still redone.
 * **Cancel Extraction**: **Cancel** (or Delete) on an extracting task stops the extractor and marks it **Extract Cancelled**; auto-extract won't restart it, and **Extract Now** can resume it later.
 * **Re-extract Confirmation**: **Extract Now** on a batch that's already extracted asks before overwriting the existing files.
 * **General Direct-URL Downloads**: Any link whose host isn't a Cloudflare/Turnstile provider (FuckingFast, DataNodes) now downloads straight over HTTP with resume/pause/progress — the queue is no longer limited to those providers. FuckingFast and DataNodes links still go through the Turnstile solver.
-* **Single Instance**: Opening SilverSpoon while it's already running shows a notice instead of starting a second copy that could corrupt the shared queue and partial files. Scheduled wake launches exit silently if the app is already open.
+* **Single Instance**: Opening PlatinumSpoon while it's already running shows a notice instead of starting a second copy that could corrupt the shared queue and partial files. Scheduled wake launches exit silently if the app is already open.
 * **Linux Browser Detection**: The Turnstile solver finds Playwright's Chromium on Linux (current `chrome-linux64` / `chrome-linux-arm64` and older `chrome-linux` layouts) and falls back to system Chrome, Chromium, Brave or Edge.
 
 ### Fixes & Improvements
@@ -34,7 +83,7 @@ All notable changes to this project will be documented in this file.
 ## [v1.5.1] - 2026-08-22
 
 ### New Features
-* **DataNodes (`datanodes.to`) Provider Support**: Added native support for downloading from `datanodes.to` links. SilverSpoon automatically bypasses Cloudflare Turnstile, handles the countdown sequence, and captures direct CDN download links with resume and chunk streaming support.
+* **DataNodes (`datanodes.to`) Provider Support**: Added native support for downloading from `datanodes.to` links. PlatinumSpoon automatically bypasses Cloudflare Turnstile, handles the countdown sequence, and captures direct CDN download links with resume and chunk streaming support.
 * **Smart URL & Filename Decoding**: Added automatic percent-encoding unquoting to ensure downloaded files and batch folder suggestions have clean, readable names across all supported providers.
 
 ### Fixes & Improvements
@@ -91,7 +140,7 @@ All notable changes to this project will be documented in this file.
 * **Cross-Platform Extraction**: Added extraction support for Linux and macOS (`/usr/bin/7z` / `p7zip`) alongside Windows (`7-Zip`/`WinRAR`).
 * **Context Menu & Keyboard Shortcuts**: Added a right-click context menu to the download table and handy keyboard shortcuts for starting (`S`), pausing (`P`), cancelling (`C`), retrying (`R`), redownloading (`F`), and deleting (`Delete`/`Backspace`) tasks.
 * **Force Redownload**: Added a "Force Redownload" button/action to easily delete an existing downloaded file and restart the task from scratch.
-* **Error Diagnostics & Logging**: Added descriptive hover tooltips (`HTTP status codes`, timeouts, disconnection reasons) on errored tasks, background error logging (`~/.silverspoon.log`), and a dedicated "Copy Error Details" button for easy troubleshooting.
+* **Error Diagnostics & Logging**: Added descriptive hover tooltips (`HTTP status codes`, timeouts, disconnection reasons) on errored tasks, background error logging (`~/.platinumspoon.log`), and a dedicated "Copy Error Details" button for easy troubleshooting.
 * **License**: Added the `GNU General Public License v3.0` (`GPLv3`).
 
 ## [v1.2.0] - 2026-07-15

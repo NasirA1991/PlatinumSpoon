@@ -1,0 +1,99 @@
+# Maintaining PlatinumSpoon
+
+PlatinumSpoon is a community-maintained fork of
+[billysams21/SilverSpoon](https://github.com/billysams21/SilverSpoon). This file
+records how the fork was assembled, what was deliberately left out, and how to
+keep it up to date.
+
+## Repository layout
+
+- `main` — active development branch and default branch.
+- `upstream` remote (optional) — `https://github.com/billysams21/SilverSpoon.git`
+  for cherry-picking future upstream work.
+- `origin` remote — `https://github.com/NasirA1991/PlatinumSpoon.git`.
+
+## Upstream work included in v1.7.0
+
+Merged open upstream pull requests:
+
+- [#55](https://github.com/billysams21/SilverSpoon/pull/55) — Linux Brave detection
+- [#54](https://github.com/billysams21/SilverSpoon/pull/54) — RemoteObject unwrap
+- [#53](https://github.com/billysams21/SilverSpoon/pull/53) — FuckingFast click solving + browser launch retries
+- [#52](https://github.com/billysams21/SilverSpoon/pull/52) — size units, Added column, bar colours, resizable Live Status
+- [#39](https://github.com/billysams21/SilverSpoon/pull/39) — updater version tests
+- [#37](https://github.com/billysams21/SilverSpoon/pull/37) — DLC container / link-file import
+
+Extra fixes and features:
+
+- Download integrity (upstream issues #43 / #47, published upstream as
+  [#56](https://github.com/billysams21/SilverSpoon/pull/56)): Content-Range
+  start validation on resume, final file-size verification, removal of corrupt
+  oversized partials, 100% progress cap, correct HTTP 416 handling.
+- Stale browser profile lock cleanup, safer solver shutdown and fragment-free
+  `/go` headers (ideas and code adapted from
+  [LordRifqi15/SilverSpoon](https://github.com/LordRifqi15/SilverSpoon)).
+- Direct-link copy actions (context menu + **Copy Links** button).
+- Navy / Coffee / Plum themes (from
+  [srmtjpg/SilverSpoon-Enhanced](https://github.com/srmtjpg/SilverSpoon-Enhanced)).
+- macOS browser discovery + packaging, Windows portable packaging, Linux
+  AppImage / Flatpak / tarball, AUR `platinumspoon-bin` and `platinumspoon-git`.
+- Rebranding, settings/history migration, new icon, rewritten docs and
+  screenshots.
+
+## Deliberately not merged
+
+- [#38](https://github.com/billysams21/SilverSpoon/pull/38) Dockerized web UI —
+  large architectural rewrite that conflicts with the UI PRs; keep it separate
+  until upstream reviews it.
+- [#34](https://github.com/billysams21/SilverSpoon/pull/34) CAPTCHA auto-solver
+  via a Chrome Web Store extension — adds an external extension dependency.
+- [#1](https://github.com/billysams21/SilverSpoon/pull/1) `build_exe.bat` —
+  obsolete; the current build script already avoids the hardcoded Python path.
+- Other forks: BrassFork's BitTorrent client, SilverSpoon-Reforged's full
+  restructure and Enhanced's tray/auto-shutdown were reviewed but not adopted
+  because they diverge heavily from this codebase; smaller ideas (themes,
+  solver robustness) were ported.
+
+## Pulling future upstream changes
+
+```sh
+git remote add upstream https://github.com/billysams21/SilverSpoon.git  # once
+git fetch upstream
+git checkout main
+git cherry-pick <commit>...        # or merge selected work
+```
+
+Review upstream PRs/issues the same way: merge what is clearly useful, resolve
+conflicts carefully, run the tests, and update `CHANGELOG.md`.
+
+## Releasing
+
+1. Update the version in `platinumspoon.py`, the metainfo release and the
+   fallback `pkgver` in `packaging/aur/platinumspoon-git/PKGBUILD.in`.
+2. Add the matching section to `CHANGELOG.md`.
+3. Run `python scripts/check_versions.py` and
+   `python scripts/release_notes.py <version>`.
+4. Commit and push `main`.
+5. Push a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+The `Release` workflow tests, builds all packages, publishes the GitHub release
+and (when enabled) updates `platinumspoon-bin` on the AUR. `main` pushes update
+`platinumspoon-git`.
+
+## AUR configuration
+
+Add these to the repository settings:
+
+- variable `AUR_ENABLED` = `true`
+- secrets `AUR_USERNAME`, `AUR_EMAIL`, `AUR_SSH_PRIVATE_KEY`
+
+Without the variable both AUR jobs are skipped. The package names
+`platinumspoon-bin` and `platinumspoon-git` must be free on the AUR (they were
+at the time of the rename; the established `silverspoon` / `silverspoon-git`
+packages belong to another maintainer and are unrelated).
+
+## Screenshots
+
+`python scripts/generate_screenshots.py` renders the three README screenshots
+from the real Qt UI with `QT_QPA_PLATFORM=offscreen` and demo data (requires the
+normal runtime dependencies, including PyQt6).

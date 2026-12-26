@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build the SilverSpoon AppImage from the Linux bundle tarball.
+# Build the PlatinumSpoon AppImage from the Linux bundle tarball.
 #   ./packaging/appimage/build.sh VERSION [OUTDIR]
-# Expects OUTDIR/SilverSpoon-VERSION-linux-x86_64.tar.gz (built by
+# Expects OUTDIR/PlatinumSpoon-VERSION-linux-x86_64.tar.gz (built by
 # packaging/linux/build-bundle.sh) and downloads pinned appimagetool/runtime.
 set -euo pipefail
 
@@ -11,7 +11,7 @@ out="${2:-dist}"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
 
-tarball="$out/SilverSpoon-${version}-linux-x86_64.tar.gz"
+tarball="$out/PlatinumSpoon-${version}-linux-x86_64.tar.gz"
 if [ ! -f "$tarball" ]; then
     echo "build.sh: $tarball not found; run packaging/linux/build-bundle.sh first" >&2
     exit 1
@@ -21,8 +21,8 @@ mkdir -p "$out"
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 tar -xzf "$tarball" -C "$work"
-bundle="$work/SilverSpoon-${version}-linux-x86_64"
-if [ ! -x "$bundle/SilverSpoon/SilverSpoon" ]; then
+bundle="$work/PlatinumSpoon-${version}-linux-x86_64"
+if [ ! -x "$bundle/PlatinumSpoon/PlatinumSpoon" ]; then
     echo "build.sh: incomplete bundle in $tarball" >&2
     exit 1
 fi
@@ -30,21 +30,21 @@ fi
 appdir="$work/AppDir"
 mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications" \
     "$appdir/usr/share/icons/hicolor/512x512/apps" \
-    "$appdir/usr/share/metainfo" "$appdir/usr/share/licenses/silverspoon"
-cp -a "$bundle/SilverSpoon/." "$appdir/usr/bin/"
-ln -s SilverSpoon "$appdir/usr/bin/silverspoon"
+    "$appdir/usr/share/metainfo" "$appdir/usr/share/licenses/platinumspoon"
+cp -a "$bundle/PlatinumSpoon/." "$appdir/usr/bin/"
+ln -s PlatinumSpoon "$appdir/usr/bin/platinumspoon"
 install -Dm755 packaging/appimage/AppRun "$appdir/AppRun"
-install -Dm644 "$bundle/io.github.billysams21.SilverSpoon.desktop" \
-    "$appdir/io.github.billysams21.SilverSpoon.desktop"
-install -Dm644 "$bundle/io.github.billysams21.SilverSpoon.desktop" \
-    "$appdir/usr/share/applications/io.github.billysams21.SilverSpoon.desktop"
-install -Dm644 "$bundle/io.github.billysams21.SilverSpoon.png" \
-    "$appdir/io.github.billysams21.SilverSpoon.png"
-install -Dm644 "$bundle/io.github.billysams21.SilverSpoon.png" \
-    "$appdir/usr/share/icons/hicolor/512x512/apps/io.github.billysams21.SilverSpoon.png"
-install -Dm644 "$bundle/io.github.billysams21.SilverSpoon.metainfo.xml" \
-    "$appdir/usr/share/metainfo/io.github.billysams21.SilverSpoon.metainfo.xml"
-install -Dm644 "$bundle/LICENSE" "$appdir/usr/share/licenses/silverspoon/LICENSE"
+install -Dm644 "$bundle/io.github.NasirA1991.PlatinumSpoon.desktop" \
+    "$appdir/io.github.NasirA1991.PlatinumSpoon.desktop"
+install -Dm644 "$bundle/io.github.NasirA1991.PlatinumSpoon.desktop" \
+    "$appdir/usr/share/applications/io.github.NasirA1991.PlatinumSpoon.desktop"
+install -Dm644 "$bundle/io.github.NasirA1991.PlatinumSpoon.png" \
+    "$appdir/io.github.NasirA1991.PlatinumSpoon.png"
+install -Dm644 "$bundle/io.github.NasirA1991.PlatinumSpoon.png" \
+    "$appdir/usr/share/icons/hicolor/512x512/apps/io.github.NasirA1991.PlatinumSpoon.png"
+install -Dm644 "$bundle/io.github.NasirA1991.PlatinumSpoon.metainfo.xml" \
+    "$appdir/usr/share/metainfo/io.github.NasirA1991.PlatinumSpoon.metainfo.xml"
+install -Dm644 "$bundle/LICENSE" "$appdir/usr/share/licenses/platinumspoon/LICENSE"
 chmod -R a+rX "$appdir"
 
 tool="${APPIMAGETOOL:-$work/appimagetool-1.9.1-x86_64.AppImage}"
@@ -69,5 +69,5 @@ fi
 
 ARCH=x86_64 "$tool" --appimage-extract-and-run \
     --runtime-file "$runtime" "$appdir" \
-    "$out/SilverSpoon-${version}-x86_64.AppImage"
-echo "built $out/SilverSpoon-${version}-x86_64.AppImage"
+    "$out/PlatinumSpoon-${version}-x86_64.AppImage"
+echo "built $out/PlatinumSpoon-${version}-x86_64.AppImage"

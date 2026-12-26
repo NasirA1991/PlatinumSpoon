@@ -1,4 +1,4 @@
-"""Off-peak download scheduler for SilverSpoon.
+"""Off-peak download scheduler for PlatinumSpoon.
 
 Pure logic + thin OS helpers, deliberately free of any PyQt import so it can be
 unit-tested headlessly (see test_scheduler.py). The GUI owns the QTimer and the
@@ -17,7 +17,7 @@ import sys
 WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday",
                  "Friday", "Saturday", "Sunday"]
 
-WAKE_TASK_NAME = "SilverSpoonOffPeak"
+WAKE_TASK_NAME = "PlatinumSpoonOffPeak"
 
 
 def default_schedule():
@@ -300,4 +300,4 @@ def unregister_wake_task():
 
 
 def get_report_path():
-    return os.path.expanduser("~/.silverspoon_offpeak_report.jsonl")
+    return os.path.expanduser("~/.platinumspoon_offpeak_report.jsonl")

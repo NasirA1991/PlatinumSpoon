@@ -20,7 +20,7 @@ def test_general_hosts_are_direct():
     for link in (
         "https://example.com/file.zip",
         "https://github.com/o/r/releases/download/v1/x.zip",
-        "https://objects.githubusercontent.com/x/SilverSpoon.zip",
+        "https://objects.githubusercontent.com/x/PlatinumSpoon.zip",
         "https://notfuckingfast.co.evil.com/x",
         "https://mydatanodes.to.example.com/x",
     ):
@@ -36,8 +36,8 @@ def test_filename_from_link():
     for link, expected in (
         ("https://fuckingfast.co/abc123#Game_--_fitgirl-repacks.site_--_.part01.rar",
          "Game_--_fitgirl-repacks.site_--_.part01.rar"),
-        ("https://github.com/o/r/releases/download/v1/SilverSpoon-windows.zip",
-         "SilverSpoon-windows.zip"),
+        ("https://github.com/o/r/releases/download/v1/PlatinumSpoon-windows.zip",
+         "PlatinumSpoon-windows.zip"),
         ("https://cdn.example.com/files/My%20Game.zip?sig=abc&exp=1", "My Game.zip"),
         ("https://example.com/get?id=5", "get"),
         ("https://example.com/files/", "files"),

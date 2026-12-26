@@ -1,0 +1,38 @@
+app-id: io.github.NasirA1991.PlatinumSpoon
+runtime: org.kde.Platform
+runtime-version: '6.12'
+sdk: org.kde.Sdk
+command: platinumspoon
+
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # The downloader writes wherever the user points its save directory.
+  - --filesystem=home
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+modules:
+  # The app itself is a self-contained PyInstaller bundle (Python, PyQt6,
+  # curl_cffi, nodriver, Chromium and 7-Zip are all inside it). The workflow
+  # extracts PlatinumSpoon-<version>-linux-x86_64.tar.gz into bundle/ before
+  # building; packaging/README.md documents the layout.
+  - name: platinumspoon
+    buildsystem: simple
+    build-commands:
+      - install -d /app/platinumspoon
+      - cp -a PlatinumSpoon/. /app/platinumspoon/
+      - chmod +x /app/platinumspoon/PlatinumSpoon /app/platinumspoon/playwright-chromium/chrome /app/platinumspoon/_internal/7zz
+      - install -Dm755 platinumspoon.sh /app/bin/platinumspoon
+      - install -Dm644 io.github.NasirA1991.PlatinumSpoon.desktop /app/share/applications/io.github.NasirA1991.PlatinumSpoon.desktop
+      - install -Dm644 io.github.NasirA1991.PlatinumSpoon.png /app/share/icons/hicolor/512x512/apps/io.github.NasirA1991.PlatinumSpoon.png
+      - install -Dm644 io.github.NasirA1991.PlatinumSpoon.metainfo.xml /app/share/metainfo/io.github.NasirA1991.PlatinumSpoon.metainfo.xml
+      - install -Dm644 LICENSE /app/share/licenses/platinumspoon/LICENSE
+    sources:
+      - type: dir
+        path: bundle
+      - type: file
+        path: platinumspoon.sh

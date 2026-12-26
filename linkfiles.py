@@ -1,4 +1,4 @@
-"""Pull download links out of whatever file the user hands SilverSpoon.
+"""Pull download links out of whatever file the user hands PlatinumSpoon.
 
 Kept Qt-free so it can be unit-tested headlessly. The format is decided from
 the file's contents (the extension is only a hint):
@@ -23,7 +23,7 @@ _URL_RE = re.compile(r"""https?://[^\s<>"'`\\^{}|]+""", re.IGNORECASE)
 _TRAILING_JUNK = ".,;:!?)]}"
 _B64_RE = re.compile(r"^[A-Za-z0-9+/=]+$")
 
-# Container formats SilverSpoon can't open (yet) -- say so instead of guessing.
+# Container formats PlatinumSpoon can't open (yet) -- say so instead of guessing.
 _UNSUPPORTED_CONTAINERS = {".ccf": "CCF", ".rsdf": "RSDF"}
 
 

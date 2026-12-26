@@ -33,6 +33,10 @@ Thumbs.db
 /flatpak-repo/
 /packaging/flatpak/bundle/
 FitGirlDownloader.spec
-SilverSpoon.spec
+PlatinumSpoon.spec
 /_internal
 /playwright-chromium
+
+# Rendered AUR files
+/packaging/aur/*/PKGBUILD
+/packaging/aur/*/.SRCINFO

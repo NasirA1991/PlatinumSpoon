@@ -17,9 +17,30 @@ import urllib.error
 import urllib.parse
 from collections import deque
 
-LOG_PATH = os.path.expanduser("~/.silverspoon.log")
+# Existing SilverSpoon users keep their queue/settings after the rename: copy
+# the legacy files once when the new-location file does not exist yet.
+_LEGACY_STATE = (
+    ("~/.silverspoon_settings.json", "~/.platinumspoon_settings.json"),
+    ("~/.silverspoon_history.json", "~/.platinumspoon_history.json"),
+    ("~/.silverspoon_offpeak_report.jsonl", "~/.platinumspoon_offpeak_report.jsonl"),
+)
+
+
+def _migrate_legacy_state():
+    for old, new in _LEGACY_STATE:
+        old_path, new_path = os.path.expanduser(old), os.path.expanduser(new)
+        if os.path.exists(old_path) and not os.path.exists(new_path):
+            try:
+                shutil.copy2(old_path, new_path)
+            except OSError:
+                pass
+
+
+_migrate_legacy_state()
+
+LOG_PATH = os.path.expanduser("~/.platinumspoon.log")
 # Rotate so the log can't grow without bound: 1 MB per file, 5 backups
-# (.silverspoon.log.1 ... .5). delay=True avoids creating an empty log.
+# (.platinumspoon.log.1 ... .5). delay=True avoids creating an empty log.
 logging.basicConfig(
     handlers=[logging.handlers.RotatingFileHandler(
         LOG_PATH, maxBytes=1_000_000, backupCount=5,
@@ -43,7 +64,10 @@ from PyQt6.QtGui import (
     QPainterPath
 )
 from PyQt6.QtCore import Qt, QTimer, QUrl, QEvent, QRectF, QSize, QPointF, QDate, pyqtSignal, QLockFile
-from theme_styles import DARK_THEME_QSS, LIGHT_THEME_QSS
+from theme_styles import (
+    DARK_THEME_QSS, LIGHT_THEME_QSS,
+    NAVY_THEME_QSS, COFFEE_THEME_QSS, PLUM_THEME_QSS,
+)
 
 class LiveSpeedGraph(QWidget):
     def __init__(self, max_points=30, parent=None):
@@ -511,11 +535,11 @@ from segmented import (
     MIN_SEGMENT, parse_content_range, content_range_total,
 )
 
-CURRENT_VERSION = "v1.6.0"
-GITHUB_REPO = "billysams21/SilverSpoon"
+CURRENT_VERSION = "v1.7.0"
+GITHUB_REPO = "NasirA1991/PlatinumSpoon"
 
 def get_settings_path():
-    return os.path.expanduser("~/.silverspoon_settings.json")
+    return os.path.expanduser("~/.platinumspoon_settings.json")
 
 def load_settings():
     if sys.platform == "win32":
@@ -563,7 +587,12 @@ def save_settings(settings):
     except Exception as e:
         logging.error("Failed to save settings: %s", e)
 
+AVAILABLE_THEMES = ("Dark", "Light", "Navy", "Coffee", "Plum")
+
+
 def apply_theme(app, theme_name):
+    if theme_name not in AVAILABLE_THEMES:
+        theme_name = "Dark"
     if theme_name == "Dark":
         app.setStyle("Fusion")
         dark_palette = QPalette()
@@ -582,7 +611,7 @@ def apply_theme(app, theme_name):
         dark_palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
         app.setPalette(dark_palette)
         app.setStyleSheet(DARK_THEME_QSS)
-    else:
+    elif theme_name == "Light":
         app.setStyle("windowsvista" if sys.platform == "win32" else "Fusion")
         light_palette = QPalette()
         light_palette.setColor(QPalette.ColorRole.Window, QColor("#f6f8fa"))
@@ -600,6 +629,48 @@ def apply_theme(app, theme_name):
         light_palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
         app.setPalette(light_palette)
         app.setStyleSheet(LIGHT_THEME_QSS)
+    else:
+        themed_palettes = {
+            "Navy": {
+                "window": "#091525", "text": "#e8f2ff", "base": "#07111f",
+                "alternate": "#12243a", "tooltip": "#142a44",
+                "button": "#18314d", "button_text": "#c7d7ea",
+                "bright": "#fb7185", "accent": "#0ea5e9",
+                "qss": NAVY_THEME_QSS,
+            },
+            "Coffee": {
+                "window": "#21150e", "text": "#f3e6d5", "base": "#1a120d",
+                "alternate": "#302016", "tooltip": "#38261b",
+                "button": "#422d20", "button_text": "#ddcbb5",
+                "bright": "#f08080", "accent": "#cf8245",
+                "qss": COFFEE_THEME_QSS,
+            },
+            "Plum": {
+                "window": "#1d1022", "text": "#f4e9fa", "base": "#160d1a",
+                "alternate": "#2b1732", "tooltip": "#321b3b",
+                "button": "#3b2345", "button_text": "#dfcbea",
+                "bright": "#fb7185", "accent": "#a855f7",
+                "qss": PLUM_THEME_QSS,
+            },
+        }
+        colors = themed_palettes[theme_name]
+        app.setStyle("Fusion")
+        palette = QPalette()
+        palette.setColor(QPalette.ColorRole.Window, QColor(colors["window"]))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor(colors["text"]))
+        palette.setColor(QPalette.ColorRole.Base, QColor(colors["base"]))
+        palette.setColor(QPalette.ColorRole.AlternateBase, QColor(colors["alternate"]))
+        palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(colors["tooltip"]))
+        palette.setColor(QPalette.ColorRole.ToolTipText, QColor(colors["text"]))
+        palette.setColor(QPalette.ColorRole.Text, QColor(colors["text"]))
+        palette.setColor(QPalette.ColorRole.Button, QColor(colors["button"]))
+        palette.setColor(QPalette.ColorRole.ButtonText, QColor(colors["button_text"]))
+        palette.setColor(QPalette.ColorRole.BrightText, QColor(colors["bright"]))
+        palette.setColor(QPalette.ColorRole.Link, QColor(colors["accent"]))
+        palette.setColor(QPalette.ColorRole.Highlight, QColor(colors["accent"]))
+        palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+        app.setPalette(palette)
+        app.setStyleSheet(colors["qss"])
 
 def format_error_message(error, max_length=160):
     text = str(error).strip()
@@ -625,7 +696,7 @@ def format_error_message(error, max_length=160):
 class WarningDialog(QDialog):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Welcome to SilverSpoon!")
+        self.setWindowTitle("Welcome to PlatinumSpoon!")
         self.setMinimumWidth(480)
         self.settings = settings
         
@@ -688,7 +759,7 @@ class SettingsDialog(QDialog):
         
         # Application Theme
         self.theme_combo = QComboBox()
-        self.theme_combo.addItems(["Dark", "Light"])
+        self.theme_combo.addItems(list(AVAILABLE_THEMES))
         current_theme = self.current_settings.get("theme", "Dark")
         self.theme_combo.setCurrentText(current_theme)
         layout.addRow("Application Theme:", self.theme_combo)
@@ -1014,6 +1085,8 @@ class DownloadTask:
         # Stable per-instance id: survives restart (persisted) and uniquely
         # identifies this task even when two tasks share the same link.
         self.uid = uuid.uuid4().hex
+        # Resolved direct URL for this task (session-only; not persisted).
+        self._dl_url = None
         # When the task was queued (epoch seconds); 0 for history saved before
         # this was recorded. Shown on the parent row's "Added" column.
         self.added_at = time.time()
@@ -1090,7 +1163,7 @@ class DownloadTask:
         return task
 
 def get_history_path():
-    return os.path.expanduser("~/.silverspoon_history.json")
+    return os.path.expanduser("~/.platinumspoon_history.json")
 
 def load_history():
     history_path = get_history_path()
@@ -1122,7 +1195,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"SilverSpoon {CURRENT_VERSION}")
+        self.setWindowTitle(f"PlatinumSpoon {CURRENT_VERSION}")
         self.resize(1000, 650)
         
         if hasattr(sys, '_MEIPASS'):
@@ -1130,7 +1203,7 @@ class MainWindow(QMainWindow):
         else:
             self.base_dir = os.path.dirname(os.path.abspath(__file__))
             
-        icon_path = os.path.join(self.base_dir, 'SilverSpoon.ico')
+        icon_path = os.path.join(self.base_dir, 'PlatinumSpoon.ico')
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
         
@@ -1226,19 +1299,23 @@ class MainWindow(QMainWindow):
 
         view_menu = menu_bar.addMenu("&View")
         
-        self.theme_menu = view_menu.addMenu("&Theme")
-        self.theme_dark_action = QAction("Dark Theme", self, checkable=True)
-        self.theme_dark_action.triggered.connect(lambda: self.switch_theme("Dark"))
-        self.theme_light_action = QAction("Light Theme", self, checkable=True)
-        self.theme_light_action.triggered.connect(lambda: self.switch_theme("Light"))
-        self.theme_menu.addAction(self.theme_dark_action)
-        self.theme_menu.addAction(self.theme_light_action)
-        
+        self.theme_menu = view_menu.addMenu("&Themes")
+        self.theme_action_group = QActionGroup(self)
+        self.theme_action_group.setExclusive(True)
+        self.theme_actions = {}
+        for theme_name in AVAILABLE_THEMES:
+            action = QAction(theme_name, self, checkable=True)
+            action.triggered.connect(
+                lambda checked, name=theme_name: self.switch_theme(name)
+            )
+            self.theme_action_group.addAction(action)
+            self.theme_menu.addAction(action)
+            self.theme_actions[theme_name] = action
+
         current_theme = self.settings.get("theme", "Dark")
-        if current_theme == "Dark":
-            self.theme_dark_action.setChecked(True)
-        else:
-            self.theme_light_action.setChecked(True)
+        self.theme_actions.get(
+            current_theme, self.theme_actions["Dark"]
+        ).setChecked(True)
 
         help_menu = menu_bar.addMenu("&Help")
         
@@ -1266,7 +1343,7 @@ class MainWindow(QMainWindow):
 
         about_menu = menu_bar.addMenu("&About")
         
-        about_action = QAction("&About SilverSpoon", self)
+        about_action = QAction("&About PlatinumSpoon", self)
         about_action.triggered.connect(self.show_about_dialog)
         about_menu.addAction(about_action)
         
@@ -1493,6 +1570,10 @@ class MainWindow(QMainWindow):
         self.copy_log_btn = QPushButton("Copy Error Details")
         self.copy_log_btn.clicked.connect(self.copy_selected_error_log)
         action_layout.addWidget(self.copy_log_btn)
+
+        self.copy_links_btn = QPushButton("Copy Links")
+        self.copy_links_btn.clicked.connect(self.copy_all_direct_links)
+        action_layout.addWidget(self.copy_links_btn)
         
         self.delete_btn = QPushButton("Delete")
         self.delete_btn.clicked.connect(self.delete_selected)
@@ -1556,9 +1637,10 @@ class MainWindow(QMainWindow):
         self.settings["theme"] = theme_name
         save_settings(self.settings)
         apply_theme(QApplication.instance(), theme_name)
-        if hasattr(self, 'theme_dark_action') and hasattr(self, 'theme_light_action'):
-            self.theme_dark_action.setChecked(theme_name == "Dark")
-            self.theme_light_action.setChecked(theme_name == "Light")
+        if hasattr(self, "theme_actions"):
+            self.theme_actions.get(
+                theme_name, self.theme_actions["Dark"]
+            ).setChecked(True)
 
     def show_tree_context_menu(self, position):
         item = self.tree.itemAt(position)
@@ -1580,6 +1662,8 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction("[R] Retry", self.retry_selected)
         menu.addAction("[F] Force Redownload", self.force_redownload_selected)
+        menu.addAction("Copy Direct Link", self.copy_selected_direct_link)
+        menu.addAction("Copy All Direct Links", self.copy_all_direct_links)
         menu.addAction("Copy Error Details", self.copy_selected_error_log)
         menu.addSeparator()
         menu.addAction("Schedule download at specific interval", self.schedule_selected_downloads)
@@ -1677,6 +1761,33 @@ class MainWindow(QMainWindow):
         if task not in self.tasks:
             self.tasks.append(task)
             self.trigger_history_save()
+
+    def copy_selected_direct_link(self):
+        """Copy the resolved direct URL of the selected task(s) to the clipboard."""
+        links = [getattr(t, "_dl_url", None) for t in self.get_selected_tasks()]
+        links = [link for link in links if link]
+        if not links:
+            QMessageBox.information(
+                self, "Direct Link",
+                "No direct link has been resolved for the selected task yet.\n"
+                "Start the download once so the link is resolved, then copy it.")
+            return
+        QApplication.clipboard().setText("\n".join(links))
+
+    def copy_all_direct_links(self):
+        """Copy every resolved direct URL in the queue, one per line."""
+        links = [getattr(t, "_dl_url", None) for t in self.tasks]
+        links = [link for link in links if link]
+        if not links:
+            QMessageBox.information(
+                self, "Direct Links",
+                "No direct links have been resolved yet. Start a download so "
+                "its link is resolved, then copy the links.")
+            return
+        QApplication.clipboard().setText("\n".join(links))
+        QMessageBox.information(
+            self, "Direct Links",
+            f"Copied {len(links)} direct link(s) to the clipboard.")
 
     def copy_selected_error_log(self):
         for task in self.get_selected_tasks():
@@ -1860,52 +1971,47 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Import Links", msg)
 
     def open_github_link(self):
-        QDesktopServices.openUrl(QUrl("https://github.com/billysams21/SilverSpoon"))
+        QDesktopServices.openUrl(QUrl("https://github.com/NasirA1991/PlatinumSpoon"))
         
     def open_contact_link(self):
-        QDesktopServices.openUrl(QUrl("https://github.com/billysams21/SilverSpoon/issues"))
+        QDesktopServices.openUrl(QUrl("https://github.com/NasirA1991/PlatinumSpoon/issues"))
         
     def open_donate_link(self):
         QDesktopServices.openUrl(QUrl("https://ko-fi.com/billysm23"))
 
     def show_contributing_dialog(self):
         QMessageBox.information(self, "Contributing Guide",
-            "<h3>Contributing to SilverSpoon</h3>"
+            "<h3>Contributing to PlatinumSpoon</h3>"
             "<p>We welcome contributions! Please see the <b>CONTRIBUTING.md</b> file in the repository for full details.</p>"
             "<p><b>Quick Rules:</b></p>"
             "<ul>"
-            "<li>Always work on the <code>dev</code> branch.</li>"
+            "<li>Branch off <code>main</code> and open a pull request.</li>"
             "<li>Carefully test your changes before submitting a PR.</li>"
             "<li>Report bugs via the GitHub Issues tab.</li>"
             "</ul>"
         )
 
     def show_about_dialog(self):
-        QMessageBox.about(self, "About SilverSpoon",
-            f"<h3>SilverSpoon {CURRENT_VERSION}</h3>"
-            "<p>A simple, fast bulk downloader for FuckingFast and DataNodes links developed by billysams21.</p>"
-            "<p>Select your links, paste them in, and hit Add!</p>"
+        QMessageBox.about(self, "About PlatinumSpoon",
+            f"<h3>PlatinumSpoon {CURRENT_VERSION}</h3>"
+            "<p>A fast bulk downloader for file hosts used by FitGirl Repacks, "
+            "SteamRIP and similar sites.</p>"
+            "<p>PlatinumSpoon is a community-maintained fork of "
+            "<a href='https://github.com/billysams21/SilverSpoon'>SilverSpoon</a> "
+            "by billysams21.</p>"
             "<p>Licensed under the GNU GPLv3.</p>"
             "<hr>"
-            "<h4>Changelog (v1.6.0 - Short):</h4>"
+            "<h4>Changelog (v1.7.0 - Short):</h4>"
             "<ul>"
-            "<li><b>New:</b> Multi-connection downloads for direct links (Settings → Connections per Download).</li>"
-            "<li><b>New:</b> FileKeeper (<code>filekeeper.net</code>) and BZZHR (<code>bzzhr.to</code>) links are supported.</li>"
-            "<li><b>New:</b> Extraction progress bar, cancellable extraction, and a confirmation before re-extracting.</li>"
-            "<li><b>New:</b> Auto-extract skips archives that are already extracted.</li>"
-            "<li><b>New:</b> Any direct download link can be queued, not just FuckingFast/DataNodes.</li>"
-            "<li><b>New:</b> Updates download through the normal queue; install now or on next open.</li>"
-            "<li><b>New:</b> Only one copy of SilverSpoon runs at a time.</li>"
-            "<li><b>Fix:</b> DataNodes links work again with DataNodes' new two-step download page.</li>"
-            "<li><b>Fix:</b> A failed resolution no longer keeps re-spawning the browser.</li>"
-            "</ul>"
-            "<hr>"
-            "<h4>Changelog (v1.5.1 - Short):</h4>"
-            "<ul>"
-            "<li><b>New:</b> Added support for DataNodes (<code>datanodes.to</code>) links with auto Turnstile & countdown bypass.</li>"
-            "<li><b>New:</b> Smart URL and filename unquoting for clean batch folders and task names.</li>"
-            "<li><b>Fix:</b> Optimized executable build footprint, saving ~187 MB uncompressed.</li>"
-            "<li><b>Fix:</b> Build script safety to prevent binary lock errors during packaging.</li>"
+            "<li><b>New:</b> Linux packages (AppImage, Flatpak, tarball), AUR package, "
+            "Windows portable build and macOS DMG, all built by GitHub Actions.</li>"
+            "<li><b>New:</b> DLC container and link-file import (drag &amp; drop), "
+            "size unit selector, Added column, resizable Live Status card.</li>"
+            "<li><b>New:</b> FuckingFast click-based solving with retryable browser "
+            "starts and Linux Brave/Chromium detection.</li>"
+            "<li><b>Fix:</b> Resume offsets and final file sizes are verified, so "
+            "truncated or duplicate-appended downloads are no longer marked Completed.</li>"
+            "<li><b>Fix:</b> Newer nodriver RemoteObject results are handled.</li>"
             "</ul>"
             "<hr>"
             "<p><i>See CHANGELOG.md for full details.</i></p>"
@@ -1926,7 +2032,7 @@ class MainWindow(QMainWindow):
         self.manual_checker = UpdateCheckerThread(CURRENT_VERSION, GITHUB_REPO, get_settings_path(), force=True)
         self.manual_checker.update_available.connect(self.prompt_update)
         self.manual_checker.check_finished.connect(self.update_last_check_time)
-        self.manual_checker.no_update_found.connect(lambda: QMessageBox.information(self, "Up to date", "You are already using the latest version of SilverSpoon!"))
+        self.manual_checker.no_update_found.connect(lambda: QMessageBox.information(self, "Up to date", "You are already using the latest version of PlatinumSpoon!"))
         self.manual_checker.error_checking.connect(lambda err: QMessageBox.warning(self, "Update Check Failed", f"Could not check for updates:\n{err}"))
         self.manual_checker.start()
         
@@ -1946,8 +2052,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(
                 self, "Update Available (Admin Required)",
                 f"Version {version} is available!\n\n"
-                f"However, SilverSpoon is located in a protected folder:\n{current_exe_dir}\n\n"
-                "Please run SilverSpoon as Administrator to update automatically, or move it to a normal folder like Downloads or Desktop."
+                f"However, PlatinumSpoon is located in a protected folder:\n{current_exe_dir}\n\n"
+                "Please run PlatinumSpoon as Administrator to update automatically, or move it to a normal folder like Downloads or Desktop."
             )
             return
         except Exception:
@@ -2004,7 +2110,7 @@ class MainWindow(QMainWindow):
         self.settings.pop("pending_update", None)
         save_settings(self.settings)
         if zip_path and os.path.exists(zip_path):
-            extract_dir = os.path.join(tempfile.gettempdir(), f"silverspoon_extract_{int(time.time())}")
+            extract_dir = os.path.join(tempfile.gettempdir(), f"platinumspoon_extract_{int(time.time())}")
             
             try:
                 with zipfile.ZipFile(zip_path, 'r') as zip_ref:
@@ -2012,12 +2118,12 @@ class MainWindow(QMainWindow):
                     
                 new_app_dir = None
                 for root, _, files in os.walk(extract_dir):
-                    if any(file.lower() == "silverspoon.exe" for file in files):
+                    if any(file.lower() == "platinumspoon.exe" for file in files):
                         new_app_dir = root
                         break
 
                 if not new_app_dir:
-                    raise Exception("Could not find SilverSpoon.exe inside the downloaded zip.")
+                    raise Exception("Could not find PlatinumSpoon.exe inside the downloaded zip.")
 
                 internal_dir = os.path.join(new_app_dir, "_internal")
                 has_curl_metadata = os.path.isdir(internal_dir) and any(
@@ -2029,19 +2135,19 @@ class MainWindow(QMainWindow):
                 if not has_curl_metadata:
                     raise Exception(
                         "The downloaded release is incomplete: curl_cffi metadata is missing. "
-                        "Please download the complete SilverSpoon folder ZIP."
+                        "Please download the complete PlatinumSpoon folder ZIP."
                     )
                     
                 current_exe = sys.executable
                 current_exe_name = os.path.basename(current_exe)
                 current_app_dir = os.path.dirname(current_exe)
                 
-                if not current_exe_name.lower().startswith("silverspoon"):
+                if not current_exe_name.lower().startswith("platinumspoon"):
                     msg_box = QMessageBox(self)
                     msg_box.setWindowTitle("Update Downloaded (Manual Action Required)")
                     msg_box.setText(
                         f"The update has been downloaded and extracted to:\n{extract_dir}\n\n"
-                        "Because you are running SilverSpoon from a differently named executable or script, "
+                        "Because you are running PlatinumSpoon from a differently named executable or script, "
                         "the automatic replacement was aborted to keep you safe."
                     )
                     
@@ -2060,12 +2166,12 @@ class MainWindow(QMainWindow):
                 save_history(self.tasks)
                 save_settings(self.settings)
 
-                bat_path = os.path.join(tempfile.gettempdir(), f"silverspoon_update_{int(time.time())}.bat")
+                bat_path = os.path.join(tempfile.gettempdir(), f"platinumspoon_update_{int(time.time())}.bat")
                 backup_app_dir = current_app_dir + ".previous"
-                success_marker = os.path.join(tempfile.gettempdir(), f"silverspoon_update_success_{int(time.time())}.marker")
+                success_marker = os.path.join(tempfile.gettempdir(), f"platinumspoon_update_success_{int(time.time())}.marker")
                 with open(bat_path, 'w') as bat:
                     bat.write('@echo off\n')
-                    bat.write('echo Updating SilverSpoon...\n')
+                    bat.write('echo Updating PlatinumSpoon...\n')
                     bat.write('set PYINSTALLER_RESET_ENVIRONMENT=1\n')
                     bat.write('set _MEIPASS=\n')
                     bat.write('set _MEIPASS2=\n')
@@ -2079,7 +2185,7 @@ class MainWindow(QMainWindow):
                     bat.write(':install\n')
                     bat.write(f'robocopy "{new_app_dir}" "{current_app_dir}" /E /COPY:DAT /R:3 /W:1 > nul\n')
                     bat.write('if errorlevel 8 goto rollback\n')
-                    bat.write(f'set "SILVERSPOON_UPDATE_SUCCESS_MARKER={success_marker}"\n')
+                    bat.write(f'set "PLATINUMSPOON_UPDATE_SUCCESS_MARKER={success_marker}"\n')
                     bat.write(f'start "" "{current_exe}"\n')
                     bat.write('for /l %%i in (1,1,30) do (\n')
                     bat.write(f'    if exist "{success_marker}" goto success\n')
@@ -2122,7 +2228,7 @@ class MainWindow(QMainWindow):
         # Download to the visible Save-To directory, like every other download,
         # so the user can find it (and it persists for an install-on-next-open).
         base_dir = os.path.abspath(self.dir_input.text())
-        task = DownloadTask(download_url, base_dir, f"SilverSpoon Update {version}")
+        task = DownloadTask(download_url, base_dir, f"PlatinumSpoon Update {version}")
         task.is_update = True
         task.update_version = version
         task.is_selected = True
@@ -2150,13 +2256,13 @@ class MainWindow(QMainWindow):
                 return
         QMessageBox.information(
             self, "No Update Selected",
-            "Select a completed SilverSpoon update download first.")
+            "Select a completed PlatinumSpoon update download first.")
 
     def _prompt_install(self, task):
         box = QMessageBox(self)
         box.setWindowTitle("Update Downloaded")
         box.setText(
-            f"SilverSpoon {task.update_version} has finished downloading.\n\n"
+            f"PlatinumSpoon {task.update_version} has finished downloading.\n\n"
             "Install it now (the app will restart), or on the next launch?")
         now_btn = box.addButton("Install now", QMessageBox.ButtonRole.AcceptRole)
         later_btn = box.addButton("Install on next open", QMessageBox.ButtonRole.ActionRole)
@@ -2172,7 +2278,7 @@ class MainWindow(QMainWindow):
             save_settings(self.settings)
             QMessageBox.information(
                 self, "Update Scheduled",
-                f"SilverSpoon {task.update_version} will be installed the next "
+                f"PlatinumSpoon {task.update_version} will be installed the next "
                 "time you open the app.")
 
     def _check_pending_update(self):
@@ -2187,7 +2293,7 @@ class MainWindow(QMainWindow):
             return
         reply = QMessageBox.question(
             self, "Install Update",
-            f"SilverSpoon {version} was downloaded earlier and is ready to "
+            f"PlatinumSpoon {version} was downloaded earlier and is ready to "
             "install.\n\nInstall it now? The app will restart.",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if reply == QMessageBox.StandardButton.Yes:
@@ -3234,6 +3340,7 @@ class MainWindow(QMainWindow):
                 # Stash cookies/UA on the task for the download transport
                 task._dl_cookies = result.get("cookies", {})
                 task._dl_user_agent = result.get("user_agent", "")
+                task._dl_url = direct_link
                 return direct_link
             task.status = "CAPTCHA Timeout"
             task.error_message = "The file host did not return a direct download link. The link may be expired or unavailable."
@@ -3267,7 +3374,7 @@ class MainWindow(QMainWindow):
             return
 
         url = url or task.link
-        headers = {"User-Agent": f"SilverSpoon/{CURRENT_VERSION}"}
+        headers = {"User-Agent": f"PlatinumSpoon/{CURRENT_VERSION}"}
         self._adopt_server_filename(task, url, headers)
         if self._download_segmented(task, url, headers):
             return
@@ -3525,6 +3632,7 @@ class MainWindow(QMainWindow):
             return None
         if task.cancel_flag or task.pause_flag:
             return None  # cancel_selected/pause_selected already set the status
+        task._dl_url = url
         return url
 
     def download_worker(self, task):
@@ -3538,6 +3646,8 @@ class MainWindow(QMainWindow):
                 url = self._resolve_form_link(task)
                 if not url:
                     return
+            if not getattr(task, "is_update", False):
+                task._dl_url = url or task.link
             self._download_direct_file(task, url)
             return
 
@@ -3801,11 +3911,11 @@ if __name__ == "__main__":
     _background_launch = "--background" in sys.argv
     # Lives next to the settings/history files it protects, so it is per-user
     # (a shared /tmp would let one user's instance block another's).
-    _lock_path = os.path.expanduser("~/.silverspoon.lock")
+    _lock_path = os.path.expanduser("~/.platinumspoon.lock")
     # If something else created a directory at our lock path, use a fallback so
     # QLockFile's LockFailedError cannot be confused with a real running instance.
     if os.path.isdir(_lock_path):
-        _lock_path = os.path.expanduser("~/.silverspoon2.lock")
+        _lock_path = os.path.expanduser("~/.platinumspoon2.lock")
     _lock = QLockFile(_lock_path)
     _lock.setStaleLockTime(30 * 1000)  # treat locks older than 30 s (after a crash) as stale
     if not _lock.tryLock(0):
@@ -3814,8 +3924,8 @@ if __name__ == "__main__":
             if not _background_launch:
                 from PyQt6.QtWidgets import QMessageBox
                 msg = QMessageBox()
-                msg.setWindowTitle("SilverSpoon")
-                msg.setText("SilverSpoon is already running.\nPlease use the existing instance.")
+                msg.setWindowTitle("PlatinumSpoon")
+                msg.setText("PlatinumSpoon is already running.\nPlease use the existing instance.")
                 msg.setIcon(QMessageBox.Icon.Warning)
                 msg.exec()
             sys.exit(1)
@@ -3833,7 +3943,7 @@ if __name__ == "__main__":
         base_dir = os.path.dirname(os.path.abspath(__file__))
         
     # Show splash screen
-    splash_pixmap = QPixmap(os.path.join(base_dir, "SilverSpoon.png"))
+    splash_pixmap = QPixmap(os.path.join(base_dir, "PlatinumSpoon.png"))
     
     # If the image is extremely large, scale it down for the splash screen
     if not splash_pixmap.isNull():
@@ -3848,11 +3958,11 @@ if __name__ == "__main__":
     
     # Setup window and load things while splash is visible
     window = MainWindow()
-    update_success_marker = os.environ.get("SILVERSPOON_UPDATE_SUCCESS_MARKER")
+    update_success_marker = os.environ.get("PLATINUMSPOON_UPDATE_SUCCESS_MARKER")
     if update_success_marker:
         try:
             with open(update_success_marker, "w", encoding="utf-8") as marker:
-                marker.write("SilverSpoon started successfully.\n")
+                marker.write("PlatinumSpoon started successfully.\n")
         except OSError:
             pass
     

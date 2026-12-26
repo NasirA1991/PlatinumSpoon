@@ -1,4 +1,5 @@
 import asyncio
+import glob
 import inspect
 import json
 import logging
@@ -45,7 +46,15 @@ def find_browsers():
     exe = "chrome.exe" if sys.platform == "win32" else "chrome"
     browser_path = os.path.join(app_dir, "playwright-chromium", exe)
     found = [browser_path] if os.path.isfile(browser_path) else []
-    
+
+    # macOS ships Chromium as an .app bundle inside the app's
+    # playwright-chromium folder (see packaging/macos/build-app.sh).
+    if sys.platform == "darwin":
+        mac_root = os.path.join(app_dir, "playwright-chromium")
+        for candidate in sorted(glob.glob(os.path.join(mac_root, "*.app", "Contents", "MacOS", "*"))):
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK) and candidate not in found:
+                found.append(candidate)
+
     # Local Playwright Chromium is the second choice during development.
     la = os.environ.get("LOCALAPPDATA", "")
     pf = os.environ.get("PROGRAMFILES", "")
@@ -67,6 +76,17 @@ def find_browsers():
                 if os.path.isfile(dev_path):
                     found.append(dev_path)
 
+    # macOS Playwright cache (Library/Caches instead of .cache) holds .app bundles.
+    if sys.platform == "darwin":
+        mac_cache = os.path.expanduser("~/Library/Caches/ms-playwright")
+        if os.path.isdir(mac_cache):
+            for entry in sorted(os.listdir(mac_cache), reverse=True):
+                if entry.startswith("chromium-") and not entry.startswith("chromium_headless"):
+                    for candidate in sorted(glob.glob(os.path.join(
+                            mac_cache, entry, "chrome-mac*", "*.app", "Contents", "MacOS", "*"))):
+                        if os.path.isfile(candidate) and os.access(candidate, os.X_OK)                                 and candidate not in found:
+                            found.append(candidate)
+
     # System browser fallbacks
     system_paths = [
         os.path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
@@ -86,6 +106,12 @@ def find_browsers():
         "/snap/bin/chromium",
         # Official Brave tarball installs live here without a PATH wrapper.
         "/opt/brave.com/brave/brave",
+        # macOS application bundles.
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+        os.path.expanduser("~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
     ]
     
     for path in system_paths:
@@ -110,7 +136,7 @@ class TurnstileSolver:
         self._notify = None      # per resolution: notify(waiting_for_user: bool)
         self._revealed = False   # window currently shown for the user
         self._profile_dir = profile_dir or os.path.join(
-            tempfile.gettempdir(), "silverspoon_browser_profile"
+            tempfile.gettempdir(), "platinumspoon_browser_profile"
         )
         self._loop = None
         self._loop_thread = None
@@ -141,10 +167,10 @@ class TurnstileSolver:
             self._loop_thread.start()
             ready.wait(timeout=5)
 
-    def _submit(self, coro):
+    def _submit(self, coro, timeout=None):
         self._ensure_loop()
         future = asyncio.run_coroutine_threadsafe(coro, self._loop)
-        return future.result()
+        return future.result(timeout=timeout)
 
     async def _close_browser(self):
         if self._browser:
@@ -239,6 +265,17 @@ class TurnstileSolver:
                 "playwright-chromium folder beside the executable."
             )
         os.makedirs(self._profile_dir, exist_ok=True)
+        # A crashed/orphaned Chromium can leave Singleton* files behind; nodriver
+        # then hands the new launch off to the dead instance and fails to
+        # connect. Nothing else can be using this profile (self._browser is
+        # None here), so clear them before starting.
+        for stale in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+            stale_path = os.path.join(self._profile_dir, stale)
+            if os.path.lexists(stale_path):
+                try:
+                    os.remove(stale_path)
+                except OSError:
+                    pass
         last_err = None
         for bp in candidates:
             try:
@@ -434,6 +471,9 @@ class TurnstileSolver:
 
     async def _resolve_fuckingfast_async(self, link, tab):
         file_id = link.split("/")[-1].split("#")[0]
+        # A #fragment in HX-Current-URL/Referer makes the host's /go verification
+        # reject the request (403); strip it for the POST headers.
+        base_url = link.split("#")[0]
         has_button = await _evaluate(
             tab,
             "JSON.stringify(!!document.querySelector('a[hx-post*=\"/go\"]'))",
@@ -509,7 +549,7 @@ class TurnstileSolver:
         fetch_js = (
             "(async()=>{const r=await fetch('/f/" + file_id + "/go',"
             "{method:'POST',headers:{'HX-Request':'true','HX-Target':'',"
-            "'HX-Current-URL':'" + link + "','Referer':'" + link + "'},"
+            "'HX-Current-URL':'" + base_url + "','Referer':'" + base_url + "'},"
             "body:new URLSearchParams({'cf-turnstile-response':window.turnstileToken||"
             "document.querySelector('[name=\"cf-turnstile-response\"]')?.value||''})});"
             "const h=r.headers.get('Hx-Redirect')||r.headers.get('hx-redirect');"
@@ -818,11 +858,25 @@ class TurnstileSolver:
         self._stop_requested = True
         if self._browser is not None and self._loop is not None:
             try:
-                self._submit(self._stop_browser_async())
+                self._submit(self._stop_browser_async(), timeout=10)
             except Exception:
                 pass
         self._browser = None
         if self._loop is not None and self._loop.is_running():
+            try:
+                # Cancel lingering tasks (wedged listeners/websockets) before
+                # stopping the loop; otherwise Python can hang at exit.
+                async def _cancel_pending():
+                    current = asyncio.current_task()
+                    pending = [t for t in asyncio.all_tasks() if t is not current]
+                    for t in pending:
+                        t.cancel()
+                    await asyncio.gather(*pending, return_exceptions=True)
+
+                future = asyncio.run_coroutine_threadsafe(_cancel_pending(), self._loop)
+                future.result(timeout=5)
+            except Exception:
+                pass
             try:
                 self._loop.call_soon_threadsafe(self._loop.stop)
             except Exception:
@@ -832,6 +886,15 @@ class TurnstileSolver:
     async def _stop_browser_async(self):
         if self._browser is not None:
             try:
-                self._browser.stop()
+                result = self._browser.stop()
+                if inspect.isawaitable(result):
+                    await asyncio.wait_for(result, timeout=5.0)
             except Exception:
-                pass
+                # Graceful stop can hang on a wedged listener; kill instead.
+                try:
+                    proc = getattr(getattr(self._browser, "config", None),
+                                   "browser_process", None)
+                    if proc:
+                        proc.kill()
+                except Exception:
+                    pass
