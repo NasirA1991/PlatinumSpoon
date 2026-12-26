@@ -335,9 +335,15 @@ jobs:
         include:
           - runner: macos-15-intel
             arch: x86_64
+            best_effort: false
           - runner: macos-15
             arch: arm64
+            # GitHub-hosted arm64 macOS runners are capacity-constrained; when
+            # one can't be acquired, the Intel build (runs under Rosetta on
+            # Apple Silicon) still ships.
+            best_effort: true
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.best_effort }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
