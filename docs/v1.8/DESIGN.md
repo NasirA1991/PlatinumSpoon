@@ -640,8 +640,19 @@ Worker classification (migration stage) — the typed errors replace the
 | --- | --- | --- | --- | --- |
 | `OperationCancelled` | pause/cancel flag at any checkpoint | status stays Paused/Cancelled | never | unchanged |
 | `ProviderTimeout` | the four cf_turnstile timeout shapes (lines 489, 565, 710, 784) or missing/empty `direct_url` | status `CAPTCHA Timeout` | never | unchanged |
-| `FileUnavailable` | `ResolveError` (password, CAPTCHA demanded, no download button, no redirect) and BZZHR's "no download button / keeps sending the browser away" family | status `Error`, message preserved | **yes — v1.7.2 parity kept** (revision 1's exclusion is withdrawn) | +1 per retry, as today |
-| `TransientProviderError` | browser disconnect, navigation failure, tab hijack, network errors | status `Error` | yes (≤3, when enabled) | +1 per retry |
+| `FileUnavailable` | `ResolveError` from the form host (password, CAPTCHA demanded, no download button, no redirect) | status `Error`, message preserved | **yes — v1.7.2 parity kept** (revision 1's exclusion is withdrawn) | +1 per retry, as today |
+| `TransientProviderError` | browser disconnect, navigation failure, tab hijack, network errors, **and browser-host "unavailable" messages** (BZZHR's no-download-button / keeps-sending-away family, FuckingFast HTTP failures) | status `Error` | yes (≤3, when enabled) | +1 per retry |
+
+> Implementation clarification recorded with the core PR (per §15's rule): B2's
+> decision text enumerates the five timeout mappings and treats everything
+> else as "other failures"; it does not ask the adapter to classify browser
+> host unavailability as `FileUnavailable`. The core therefore surfaces those
+> messages as `TransientProviderError`. The worker outcome B2 requires —
+> "the current optional worker retry policy, including FileKeeper and BZZHR
+> unavailable errors, at most three retries" — is preserved identically,
+> because `FileUnavailable` and `TransientProviderError` share one worker
+> treatment (status `Error`, optional retry ≤3). `FileUnavailable` remains the
+> form host's type, where the legacy `ResolveError` gives an exact signal.
 | `BrowserUnavailable` | "No Chromium-based browser was found", "Couldn't start the CAPTCHA browser" | status `Error`, browser-specific message | yes (≤3, when enabled) | +1 per retry |
 | `UnsupportedLink` | malformed/non-HTTP(S)/invalid-port URL | status `Error`, "unsupported link" message without the URL | never | unchanged |
 
