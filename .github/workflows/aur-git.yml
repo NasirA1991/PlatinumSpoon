@@ -13,7 +13,11 @@ permissions:
   contents: read
 
 jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+
   publish:
+    needs: tests
     if: vars.AUR_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15

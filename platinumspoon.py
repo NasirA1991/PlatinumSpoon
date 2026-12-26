@@ -9,7 +9,6 @@ import logging
 import logging.handlers
 import tempfile
 import contextlib
-import zipfile
 import shutil
 import uuid
 import urllib.request
@@ -323,6 +322,9 @@ def format_byte_total(value):
     return f"{value} B"
 
 
+BATCH_PATH_ROLE = Qt.ItemDataRole.UserRole + 1
+
+
 class BatchItem(QTreeWidgetItem):
     """Top-level (parent) row. Sorts by its added timestamp when the Added
     column is the sort column; child rows carry no date and keep their order."""
@@ -594,7 +596,7 @@ ProgressBarDelegate = ModernTaskDelegate
 from curl_cffi import requests as curl_requests
 from cf_turnstile import TurnstileSolver
 from PyQt6.QtCore import QMetaObject, Q_ARG
-from update_logic import UpdateCheckerThread
+from update_logic import UpdateCheckerThread, extract_verified_update
 import datetime as _dt
 import scheduler as offpeak
 from ui_style import button_style
@@ -607,9 +609,11 @@ import dlc as dlc_mod
 import linkfiles
 import user_stats
 from extraction import list_archive, is_extracted, run_with_progress, ExtractionCancelled
+from transfer import reserve_destination, diagnostic_text, response_plan, check_size
 from segmented import (
+    BandwidthLimiter,
     SegmentedDownload, probe as probe_ranges, state_path as segment_state_path,
-    MIN_SEGMENT, parse_content_range, content_range_total,
+    MIN_SEGMENT, content_range_total,
 )
 
 CURRENT_VERSION = "v1.7.1"
@@ -662,17 +666,15 @@ def load_settings():
         except Exception:
             pass
 
-    save_settings(default_settings)
-    
     return default_settings
 
 def save_settings(settings):
-    settings_path = get_settings_path()
     try:
-        with open(settings_path, 'w', encoding='utf-8') as f:
-            json.dump(settings, f, indent=4)
+        user_stats.atomic_write_json(get_settings_path(), settings)
+        return True
     except Exception as e:
         logging.error("Failed to save settings: %s", e)
+        return False
 
 AVAILABLE_THEMES = ("Dark", "Light", "Navy", "Coffee", "Plum")
 
@@ -1051,24 +1053,32 @@ class WarningDialog(QDialog):
         content.setReadOnly(True)
         content.setHtml(
             f"<h2 align='center'>Welcome to {APP_NAME}!</h2>"
-            "<p align='center'>Select downloads in the queue, then use the "
-            "toolbar or these shortcuts to manage them quickly.</p>"
-            "<h3>Keyboard Shortcuts</h3>"
+            "<h3>Your first download</h3>"
+            "<ol><li>Choose <b>Save To</b> and paste one link per line.</li>"
+            "<li>Click <b>Add to Queue</b> and name the batch folder.</li>"
+            "<li>Check the files you want and click <b>Start / Resume</b>. "
+            "Complete any browser check that appears.</li>"
+            "<li>Right-click a completed file and choose <b>Open Folder</b>.</li></ol>"
+            "<p><b>Checked files take priority over highlighted rows.</b> "
+            "Clear other checkmarks before acting on a single file.</p>"
+            "<h3>Keyboard shortcuts in the queue</h3>"
             "<table width='100%' cellspacing='4' cellpadding='3'>"
             "<tr><td width='32%'><b>S / Space</b></td>"
             "<td>Start or resume selected downloads</td></tr>"
             "<tr><td><b>P / Space</b></td><td>Pause selected downloads</td></tr>"
             "<tr><td><b>C</b></td><td>Cancel selected downloads</td></tr>"
             "<tr><td><b>R</b></td><td>Retry failed downloads</td></tr>"
-            "<tr><td><b>F</b></td><td>Force-redownload selected tasks</td></tr>"
+            "<tr><td><b>F</b></td>"
+            "<td>Force Redownload deletes the existing file and starts over</td></tr>"
             "<tr><td><b>Delete / Backspace</b></td>"
-            "<td>Delete selected tasks</td></tr>"
+            "<td>Remove selected tasks from the queue</td></tr>"
             "</table>"
-            "<h3>Tips &amp; Troubleshooting</h3>"
-            "<p><b>Slow download speeds</b><br>Try a different DNS provider, "
-            "such as Cloudflare 1.1.1.1 or Google 8.8.8.8, or enable a VPN.</p>"
-            "<p><b>CAPTCHA prompts</b><br>If a browser window appears, complete "
-            "the CAPTCHA so the download can continue.</p>"
+            "<h3>Tips</h3>"
+            "<p><b>Multipart archives</b><br>Keep every part in the same batch. "
+            "Use <b>Auto-Extract</b> or right-click and choose <b>Extract Now</b> "
+            "after all parts finish.</p>"
+            "<p><b>Interrupted downloads</b><br>Wait for <b>Paused</b> before "
+            "resuming. After an error, try <b>Retry</b> first.</p>"
             "<p><b>Queue and tray</b><br>Click a column heading to sort, click "
             "it again to reverse, or drag rows to reorder them. Enable "
             "&quot;Minimize to system tray when closing&quot; in Settings "
@@ -1489,6 +1499,10 @@ class DownloadTask:
         self.save_dir = os.path.normpath(os.path.join(self.base_save_dir, self.folder_name))
         self.filepath = os.path.normpath(os.path.join(self.save_dir, self.filename))
         
+        self.output_id = None
+        self.segmented = False
+        self.resume_requested = False
+
         # Stable per-instance id: survives restart (persisted) and uniquely
         # identifies this task even when two tasks share the same link.
         self.uid = uuid.uuid4().hex
@@ -1526,6 +1540,8 @@ class DownloadTask:
     def to_dict(self):
         return {
             "uid": self.uid,
+            "output_id": self.output_id,
+            "segmented": self.segmented,
             "added_at": self.added_at,
             "link": self.link,
             "base_save_dir": self.base_save_dir,
@@ -1555,6 +1571,8 @@ class DownloadTask:
         # history without one keeps the freshly generated uid.
         if data.get("uid"):
             task.uid = data["uid"]
+        task.output_id = data.get("output_id")
+        task.segmented = bool(data.get("segmented"))
         task.added_at = data.get("added_at", 0.0)
         task.downloaded_bytes = data.get("downloaded_bytes", 0)
         task.total_bytes = data.get("total_bytes", 0)
@@ -1588,17 +1606,14 @@ def load_history():
 def save_history(tasks):
     history_path = get_history_path()
     try:
-        with open(history_path, 'w', encoding='utf-8') as f:
-            json.dump([t.to_dict() for t in tasks], f, indent=4)
+        user_stats.atomic_write_json(history_path, [t.to_dict() for t in tasks])
     except Exception as e:
         logging.error("Failed to save history: %s", e)
 
 class MainWindow(QMainWindow):
-    # Emitted from the connectivity-probe thread once a window-open probe
-    # succeeds; carries `now` and is handled on the GUI thread.
-    _offpeak_open_ready = pyqtSignal(object)
     # Emitted from the file-reading thread: ([(package, [urls])], [error text]).
     _links_loaded = pyqtSignal(object, object)
+    _update_verified = pyqtSignal(str, str, str)
     # Emitted when a download result should raise a desktop notification:
     # (title, message, is_error). Delivered on the GUI thread.
     _desktop_notification_requested = pyqtSignal(str, str, bool)
@@ -1618,6 +1633,11 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(icon_path))
         
         self.settings = load_settings()
+        self.limiter = BandwidthLimiter(self.settings.get("bandwidth_limit", 0) * 1024**2)
+        self.workers = {}
+        self._history_save_timer = QTimer(self)
+        self._history_save_timer.setSingleShot(True)
+        self._history_save_timer.timeout.connect(lambda: save_history(self.tasks))
         stats_path = get_stats_path()
         stats_existed = os.path.exists(stats_path)
         self.user_stats = user_stats.load_stats(stats_path)
@@ -1673,28 +1693,29 @@ class MainWindow(QMainWindow):
             self.update_checker.check_finished.connect(self.update_last_check_time)
             self.update_checker.start()
 
-        self.manager_thread = threading.Thread(target=self.download_manager, daemon=True)
-        self.manager_thread.start()
+        self.manager_timer = QTimer(self)
+        self.manager_timer.timeout.connect(self.download_manager)
+        self.manager_timer.start(500)
 
         self.timer = QTimer()
         self.timer.timeout.connect(self.update_ui)
         self.timer.start(500)
 
-        # Off-peak scheduler: poll on a slow timer; boundaries flip task status.
+        # Poll each second so a window ends promptly.
         self.schedule = self.settings.get("schedule") or offpeak.default_schedule()
         self.offpeak_controller = offpeak.OffPeakScheduler(self.schedule)
         self.offpeak_session = None
         self.offpeak_session_uids = None
-        self._offpeak_probing = False
-        self._offpeak_open_ready.connect(self._do_offpeak_open)
         self._links_loaded.connect(self._on_links_loaded)
+        self._update_verified.connect(self._finish_verified_update)
+        self._verifying_update = False
         self.setAcceptDrops(True)
         self.sched_timer = QTimer()
         self.sched_timer.timeout.connect(self.scheduler_tick)
-        self.sched_timer.start(30_000)
+        self.sched_timer.start(1000)
         # Kick a first poll shortly after launch so a wake-launched app (or one
         # opened mid-window) starts downloading without waiting a full interval.
-        QTimer.singleShot(1500, self.scheduler_tick)
+        QTimer.singleShot(0, self.scheduler_tick)
 
         self._refresh_schedule_indicator()
         self._refresh_wake_task()
@@ -1722,6 +1743,11 @@ class MainWindow(QMainWindow):
                 self._tray_notice_shown = True
             return
 
+        self.manager_timer.stop()
+        self.sched_timer.stop()
+        for task in self.tasks:
+            if task.uid in self.workers:
+                task.pause_flag = True
         save_history(self.tasks)
         col_widths = {}
         for i in range(self.tree.columnCount()):
@@ -2618,15 +2644,17 @@ class MainWindow(QMainWindow):
         save_settings(self.settings)
         self.update_ui()
 
-    def get_or_create_batch_item(self, folder_name):
+    def get_or_create_batch_item(self, folder_name, directory):
         for i in range(self.tree.topLevelItemCount()):
             item = self.tree.topLevelItem(i)
-            if item.text(0) == folder_name:
+            if item.data(0, BATCH_PATH_ROLE) == directory:
                 return item
 
         batch_item = BatchItem(self.tree)
         batch_item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
         batch_item.setText(0, folder_name)
+        batch_item.setData(0, BATCH_PATH_ROLE, directory)
+        batch_item.setToolTip(0, directory)
         batch_item.setCheckState(1, Qt.CheckState.Unchecked)
         batch_item.setExpanded(True)
         return batch_item
@@ -2653,14 +2681,10 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Error", f"Could not open folder:\n{e}")
 
     def trigger_history_save(self):
-        if not hasattr(self, '_history_save_timer'):
-            self._history_save_timer = QTimer()
-            self._history_save_timer.setSingleShot(True)
-            self._history_save_timer.timeout.connect(lambda: save_history(self.tasks))
         QMetaObject.invokeMethod(self._history_save_timer, "start", Qt.ConnectionType.QueuedConnection, Q_ARG(int, 500))
 
     def add_task_to_ui(self, task):
-        batch_item = self.get_or_create_batch_item(task.folder_name)
+        batch_item = self.get_or_create_batch_item(task.folder_name, task.save_dir)
         
         child_item = QTreeWidgetItem(batch_item)
         child_item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
@@ -2679,6 +2703,8 @@ class MainWindow(QMainWindow):
         task.tree_item = child_item
         
         if task not in self.tasks:
+            if task.status == "Queued":
+                self.extracted_folders.discard(task.save_dir)
             self.tasks.append(task)
             self.trigger_history_save()
 
@@ -2711,61 +2737,29 @@ class MainWindow(QMainWindow):
 
     def copy_selected_error_log(self):
         for task in self.get_selected_tasks():
-            if "Error" in task.status:
+            if "Error" in task.status or task.status == "CAPTCHA Timeout":
                 self.copy_error_log(task)
                 return
         QMessageBox.information(self, "No Error Selected", "Select a failed task first, then copy its error details.")
 
     def copy_error_log(self, task):
-        # Read the newest backup too, so a rollover right after the failure
-        # doesn't hide its lines. Oldest first, matching the log's own order.
-        log_paths = [p for p in (LOG_PATH + ".1", LOG_PATH) if os.path.exists(p)]
-        if not log_paths:
-            QMessageBox.information(self, "No Log", "No error log found.")
-            return
-            
-        try:
-            logs = []
-            for log_path in log_paths:
-                with open(log_path, 'r', encoding='utf-8', errors='replace') as f:
-                    logs.extend(f.readlines())
-                
-            keywords = [task.link, task.file_id, task.filename]
-            # Filter out INFO level logs, keep ERROR, WARNING, CRITICAL or exception tracebacks
-            error_logs = [line for line in logs if " - INFO - " not in line]
-            matching_logs = [line for line in error_logs if any(keyword and keyword in line for keyword in keywords)]
-            relevant_logs = "".join(matching_logs[-20:] if matching_logs else error_logs[-20:])
-            
-            if not relevant_logs.strip():
-                if task.error_message:
-                    relevant_logs = f"Error: {task.error_message}\n"
-                else:
-                    QMessageBox.information(self, "Log Empty", "No error log details found for this task.")
-                    return
-                
-            clipboard = QApplication.clipboard()
-            log_label = "Matching error logs" if matching_logs else ("Error details" if task.error_message and not matching_logs and not error_logs else "Recent error logs")
-            detail_text = f"Task File: {task.filename}\nTask Link: {task.link}\nStatus: {task.status}"
-            if task.error_message:
-                detail_text += f"\nError Detail: {task.error_message}"
-            clipboard.setText(f"{detail_text}\n\n{log_label}:\n{relevant_logs}")
-            QMessageBox.information(self, "Log Copied", "Relevant error logs have been copied to your clipboard.")
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Could not read log file: {e}")
+        QApplication.clipboard().setText(diagnostic_text(task))
+        QMessageBox.information(self, "Error Copied",
+                                "Selected error copied. Review it before sharing.")
 
     def load_tasks_from_history(self):
         loaded_tasks = load_history()
         for task in loaded_tasks:
             self.add_task_to_ui(task)
             if task.status == "Extracted":
-                self.extracted_folders.add(task.folder_name)
+                self.extracted_folders.add(task.save_dir)
             elif task.status == "Extracting...":
                 task.status = "Completed"
 
         # Collapse batches that are already completed on app startup
         for i in range(self.tree.topLevelItemCount()):
             batch_item = self.tree.topLevelItem(i)
-            folder_tasks = [t for t in self.tasks if t.folder_name == batch_item.text(0)]
+            folder_tasks = [t for t in self.tasks if t.save_dir == batch_item.data(0, BATCH_PATH_ROLE)]
             if folder_tasks and all(t.status in ("Completed", "Extracted", "Extract Cancelled") for t in folder_tasks):
                 batch_item.setExpanded(False)
             else:
@@ -3080,18 +3074,35 @@ class MainWindow(QMainWindow):
         dialog.exec()
             
     def _apply_downloaded_update(self, zip_path, version=None):
-        # Apply an already-downloaded release zip: extract it, then hand off to a
-        # batch script that swaps the app directory and restarts (same robust
-        # move -> robocopy -> marker-verify -> rollback flow as before).
+        if self._verifying_update:
+            return
+        self._verifying_update = True
+        self.statusBar().showMessage("Verifying update…")
+
+        def verify():
+            folder = ""
+            try:
+                folder = tempfile.mkdtemp(prefix="platinumspoon_extract_")
+                extract_verified_update(GITHUB_REPO, version, zip_path, folder)
+            except Exception as exc:
+                if folder:
+                    shutil.rmtree(folder, ignore_errors=True)
+                self._update_verified.emit(zip_path, "", str(exc))
+            else:
+                self._update_verified.emit(zip_path, folder, "")
+
+        threading.Thread(target=verify, daemon=True).start()
+
+    def _finish_verified_update(self, zip_path, extract_dir, error):
+        self._verifying_update = False
+        self.statusBar().clearMessage()
+        if error:
+            QMessageBox.critical(self, "Update verification failed", error)
+            return
         self.settings.pop("pending_update", None)
         save_settings(self.settings)
-        if zip_path and os.path.exists(zip_path):
-            extract_dir = os.path.join(tempfile.gettempdir(), f"platinumspoon_extract_{int(time.time())}")
-            
+        if extract_dir:
             try:
-                with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-                    zip_ref.extractall(extract_dir)
-                    
                 new_app_dir = None
                 for root, _, files in os.walk(extract_dir):
                     if any(file.lower() == "platinumspoon.exe" for file in files):
@@ -3215,7 +3226,7 @@ class MainWindow(QMainWindow):
         version already deferred to next-open so it isn't prompted twice."""
         pending_v = (self.settings.get("pending_update") or {}).get("version")
         for t in self.tasks:
-            if (getattr(t, "is_update", False) and t.status == "Completed"
+            if (t.uid not in self.workers and getattr(t, "is_update", False) and t.status == "Completed"
                     and not t.install_handled
                     and t.update_version != pending_v
                     and os.path.exists(t.filepath)):
@@ -3294,7 +3305,9 @@ class MainWindow(QMainWindow):
                     )
             # Merge (not replace) so keys the dialog doesn't manage — e.g. the
             # off-peak "schedule" — are preserved.
+            updated_settings.pop("last_update_check", None)
             self.settings.update(updated_settings)
+            self.limiter.set_rate(self.settings.get("bandwidth_limit", 0) * 1024**2)
             save_settings(self.settings)
             self.switch_theme(self.settings.get("theme", "Dark"))
             self.max_workers = self.settings.get("max_workers", 3)
@@ -3370,13 +3383,16 @@ class MainWindow(QMainWindow):
         if reply != QMessageBox.StandardButton.Yes:
             return False
 
-        new_settings = load_settings()
-        new_settings.update(restored_settings)
-        self.settings = new_settings
-        save_settings(self.settings)
-        with self._notification_lock:
-            self.user_stats = user_stats.normalize_stats(restored_stats)
-            user_stats.save_stats(self.user_stats, get_stats_path())
+        new_settings = {**self.settings, **restored_settings}
+        try:
+            with self._notification_lock:
+                user_stats.persist_restore(get_settings_path(), get_stats_path(),
+                                           new_settings, restored_stats, self.settings)
+                self.settings = new_settings
+                self.user_stats = restored_stats
+        except OSError as exc:
+            QMessageBox.critical(self, "Restore Failed", str(exc))
+            return False
         self._apply_restored_settings()
         QMessageBox.information(
             self, "Backup Restored",
@@ -3388,6 +3404,7 @@ class MainWindow(QMainWindow):
         """Apply the parts of a restored backup that can change live."""
         self.switch_theme(self.settings.get("theme", "Dark"))
         self.max_workers = self.settings.get("max_workers", 3)
+        self.limiter.set_rate(self.settings.get("bandwidth_limit", 0) * 1024**2)
         self.turnstile_solver.TOKEN_TIMEOUT = self.settings.get(
             "captcha_timeout", 10)
         self.turnstile_solver.show_window = self.settings.get(
@@ -3527,28 +3544,8 @@ class MainWindow(QMainWindow):
             self._refresh_schedule_indicator()
 
     def _offpeak_open(self, now):
-        # Probe connectivity off the GUI thread (~1.5s) so the poll timer never
-        # stalls the UI. On success the probe emits _offpeak_open_ready, whose
-        # GUI-thread slot (_do_offpeak_open) does the Qt/task work.
-        if self._offpeak_probing:
-            return
-        self._offpeak_probing = True
-
-        def probe():
-            try:
-                if offpeak.check_connection():
-                    self._offpeak_open_ready.emit(now)
-                else:
-                    # No connection yet: the next tick (still inside the window)
-                    # will re-fire "open" and retry.
-                    self.offpeak_controller.cancel_open()
-                    logging.warning("Off-peak: no internet connection at window open; will retry.")
-            finally:
-                self._offpeak_probing = False
-
-        threading.Thread(target=probe, daemon=True).start()
-
-    def _do_offpeak_open(self, now):
+        # Let each actual download report connectivity errors. An unrelated
+        # public address may be unreachable even on a working network.
         if self.schedule.get("keep_awake", True):
             offpeak.prevent_sleep()
 
@@ -3564,8 +3561,8 @@ class MainWindow(QMainWindow):
 
         started = 0
         for task in scheduled:
-            if task.status in ("Queued", "Paused", "Cancelled", "Error",
-                               "CAPTCHA Timeout"):
+            if task.uid not in self.workers and task.status in (
+                    "Queued", "Paused", "Error", "CAPTCHA Timeout"):
                 task.status = "Pending"
                 task.error_message = ""
                 task.cancel_flag = False
@@ -3581,12 +3578,11 @@ class MainWindow(QMainWindow):
         for task in self.tasks:
             if uids is not None and task.uid not in uids:
                 continue
-            if task.status in ("Downloading", "Pending", "Starting..."):
-                task.pause_flag = True
-                task.status = "Pausing..." if task.status == "Downloading" else "Paused"
+            self._pause_task(task)
 
         session = self.offpeak_session
         self.offpeak_session = None
+        self.offpeak_session_uids = None
         if session is None:
             return
 
@@ -3738,9 +3734,12 @@ class MainWindow(QMainWindow):
         if not ok or not folder_name.strip():
             return
             
-        folder_name = folder_name.strip()
-        
-        for link in links:
+        folder_name = dlc_mod.safe_folder_name(folder_name, "Downloads")
+
+        for link in dict.fromkeys(links):
+            if any(t.link == link and t.save_dir == os.path.join(save_dir, folder_name)
+                   for t in self.tasks):
+                continue
             task = DownloadTask(link, save_dir, folder_name)
             self.add_task_to_ui(task)
             
@@ -3819,39 +3818,54 @@ class MainWindow(QMainWindow):
 
     def start_downloads(self):
         for task in self.get_selected_tasks():
-            if task.status in ("Queued", "Cancelled", "Error", "Paused", "Pausing...", "CAPTCHA Timeout", "Solving CAPTCHA...", "Waiting for you to solve CAPTCHA"):
+            if task.uid in self.workers:
+                if task.pause_flag and not task.cancel_flag:
+                    task.resume_requested = True
+                continue
+            if task.status in ("Queued", "Cancelled", "Error", "Paused", "CAPTCHA Timeout"):
                 task.status = "Pending"
                 task.error_message = ""
-                task.cancel_flag = False
-                task.pause_flag = False
+                task.cancel_flag = task.pause_flag = False
                 self.watch_for_auto_shutdown(task)
+
+    def _pause_task(self, task):
+        task.resume_requested = False
+        if (task.uid in self.workers and not task.cancel_flag
+                and task.status not in ("Completed", "Error", "CAPTCHA Timeout")):
+            task.pause_flag = True
+            task.status = "Pausing..."
+        elif task.status == "Pending":
+            task.status = "Paused"
+            task.pause_flag = True
 
     def pause_selected(self):
         for task in self.get_selected_tasks():
-            if task.status in ("Downloading", "Pending", "Starting..."):
-                task.pause_flag = True
-                task.status = "Pausing..." if task.status == "Downloading" else "Paused"
+            self._pause_task(task)
 
     def cancel_selected(self):
         for task in self.get_selected_tasks():
+            task.resume_requested = False
             if task.status == "Extracting...":
-                # extract_folder notices within ~0.2 s, kills the extractor
-                # and sets "Extract Cancelled" (the download itself is kept).
                 task.cancel_flag = True
-            elif task.status in ("Downloading", "Pending", "Paused", "Starting...", "Queued"):
+            elif task.uid in self.workers or task.status in ("Pending", "Paused", "Queued"):
                 task.cancel_flag = True
                 task.pause_flag = False
                 task.status = "Cancelled"
 
     def retry_selected(self):
         for task in self.get_selected_tasks():
-            if "Error" in task.status or task.status == "CAPTCHA Timeout":
+            if task.uid not in self.workers and task.status in ("Error", "CAPTCHA Timeout"):
                 task.status = "Pending"
                 task.error_message = ""
                 task.cancel_flag = False
                 task.pause_flag = False
                 task.retry_count = 0
                 self.watch_for_auto_shutdown(task)
+
+    def _shared_destination(self, task):
+        path = os.path.normcase(os.path.realpath(task.filepath))
+        return any(t is not task and t.output_id and
+                   os.path.normcase(os.path.realpath(t.filepath)) == path for t in self.tasks)
 
     def force_redownload_selected(self):
         tasks_to_redownload = self.get_selected_tasks()
@@ -3861,19 +3875,19 @@ class MainWindow(QMainWindow):
 
         active_statuses = {"Downloading", "Pending", "Starting...", "Pausing...", "Extracting..."}
 
-        files_with_progress = []
-        for task in tasks_to_redownload:
-            if task.status not in active_statuses and task.progress > 0 and task.status != "Error":
-                files_with_progress.append(task)
-                
-        if files_with_progress:
+        tasks_to_redownload = [t for t in tasks_to_redownload
+                               if t.uid not in self.workers and t.status not in active_statuses]
+        if not tasks_to_redownload:
+            QMessageBox.information(self, "Busy", "Pause active transfers before restarting.")
+            return
+        paths = [p for t in tasks_to_redownload for p in (t.filepath, segment_state_path(t.filepath))
+                 if os.path.lexists(p)]
+        if paths:
             reply = QMessageBox.warning(
-                self, 'Confirm Force Redownload',
-                f"You have selected {len(files_with_progress)} file(s) that already have download progress.\n\n"
-                f"Forcing a redownload will PERMANENTLY DELETE the partially downloaded file(s) and start from 0%.\n\n"
-                f"Are you sure you want to proceed?",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No
-            )
+                self, "Confirm Force Redownload",
+                "Permanently delete these files and restart?\n\n" + "\n".join(paths),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
             if reply != QMessageBox.StandardButton.Yes:
                 return
 
@@ -3882,7 +3896,10 @@ class MainWindow(QMainWindow):
         failed = 0
 
         for task in tasks_to_redownload:
-            if task.status in active_statuses:
+            if (task.uid in self.workers or task.status in active_statuses or
+                    self._shared_destination(task) or any(
+                        os.path.lexists(p) and p not in paths
+                        for p in (task.filepath, segment_state_path(task.filepath)))):
                 skipped += 1
                 continue
 
@@ -3899,6 +3916,8 @@ class MainWindow(QMainWindow):
 
             task.cancel_flag = False
             task.pause_flag = False
+            task.output_id = None
+            task.segmented = False
             task.progress = 0.0
             task.speed = 0.0
             task.downloaded_bytes = 0
@@ -3908,7 +3927,7 @@ class MainWindow(QMainWindow):
             self.watch_for_auto_shutdown(task)
             # A fresh download of an update asks again when it completes.
             task.install_handled = False
-            self.extracted_folders.discard(task.folder_name)
+            self.extracted_folders.discard(task.save_dir)
             redownloaded += 1
 
         if skipped or failed or redownloaded == 0:
@@ -3923,6 +3942,9 @@ class MainWindow(QMainWindow):
         if not tasks_to_delete:
             return
             
+        if any(t.uid in self.workers or t.status == "Extracting..." for t in tasks_to_delete):
+            QMessageBox.information(self, "Busy", "Pause or cancel active tasks and wait before deleting.")
+            return
         delete_files = False
         
         if not self.settings.get("skip_delete_confirmation", False):
@@ -3933,6 +3955,10 @@ class MainWindow(QMainWindow):
             label = QLabel(f"Are you sure you want to delete {len(tasks_to_delete)} selected task(s)?")
             layout.addWidget(label)
             
+            paths = QTextEdit()
+            paths.setReadOnly(True)
+            paths.setPlainText("\n".join(t.filepath for t in tasks_to_delete))
+            layout.addWidget(paths)
             file_checkbox = QCheckBox("Also delete downloaded files from disk")
             layout.addWidget(file_checkbox)
             
@@ -3953,6 +3979,11 @@ class MainWindow(QMainWindow):
             else:
                 return # Cancelled
                 
+        if any(t.uid in self.workers or t.status == "Extracting..." or
+               (delete_files and self._shared_destination(t)) for t in tasks_to_delete):
+            QMessageBox.warning(self, "Busy", "A selected file is in use. No tasks were deleted.")
+            return
+
         # Proceed with deletion
         for task in tasks_to_delete:
             # 1. Cancel the task if it's active
@@ -3985,7 +4016,7 @@ class MainWindow(QMainWindow):
         self.trigger_history_save()
                 
     def clear_finished(self):
-        to_remove = [t for t in self.tasks if t.status in ("Completed", "Extracted", "Cancelled", "Extract Cancelled")]
+        to_remove = [t for t in self.tasks if t.uid not in self.workers and t.status in ("Completed", "Extracted", "Cancelled", "Extract Cancelled")]
         
         if not to_remove:
             return
@@ -4111,7 +4142,7 @@ class MainWindow(QMainWindow):
                         # Estimate total size for UI based on largest known file
                         ext = os.path.splitext(task.filename)[1].lower()
                         if ext in ('.rar', '.zip'):
-                            largest_known = max([getattr(x, 'total_bytes', 0) for x in self.tasks if x.folder_name == batch_item.text(0)] + [0])
+                            largest_known = max([getattr(x, 'total_bytes', 0) for x in self.tasks if x.save_dir == batch_item.data(0, BATCH_PATH_ROLE)] + [0])
                             total_size += largest_known
                             
                     total_speed += getattr(task, 'speed', 0.0)
@@ -4144,7 +4175,7 @@ class MainWindow(QMainWindow):
             speed_str = f"{total_speed:.2f} MB/s" if total_speed > 0 else "-"
             size_str = format_size_pair(total_dl, total_size, self.size_unit)
             added = [t.added_at for t in self.tasks
-                     if t.folder_name == batch_item.text(0) and getattr(t, 'added_at', 0)]
+                     if t.save_dir == batch_item.data(0, BATCH_PATH_ROLE) and getattr(t, 'added_at', 0)]
             added_ts = min(added) if added else 0.0
             batch_item.setText(ADDED_COL, _dt.datetime.fromtimestamp(added_ts).strftime("%Y-%m-%d %H:%M") if added_ts else "-")
             batch_item.setData(ADDED_COL, Qt.ItemDataRole.UserRole, added_ts)
@@ -4192,7 +4223,8 @@ class MainWindow(QMainWindow):
     def _sync_task_notifications(self):
         """Notify once when a task reaches a completed or failed state."""
         for task in self.tasks:
-            self._notify_task_if_new(task)
+            if task.uid not in self.workers:
+                self._notify_task_if_new(task)
 
     def _notify_task_if_new(self, task):
         status = task.status
@@ -4239,7 +4271,8 @@ class MainWindow(QMainWindow):
     def check_auto_shutdown(self):
         """Schedule shutdown once an armed queue has completely settled."""
         if (
-            not self.auto_shutdown_checkbox.isChecked()
+            self.workers
+            or not self.auto_shutdown_checkbox.isChecked()
             or self._auto_shutdown_triggered
         ):
             return
@@ -4270,7 +4303,7 @@ class MainWindow(QMainWindow):
         if self.extract_checkbox.isChecked():
             folders = {}
             for task in self.tasks:
-                folders.setdefault(task.folder_name, []).append(task)
+                folders.setdefault(task.save_dir, []).append(task)
             extraction_states = {"Completed", "Extracted", "Extracting..."}
             for folder_name, folder_tasks in folders.items():
                 if folder_name in self.extracted_folders:
@@ -4315,47 +4348,73 @@ class MainWindow(QMainWindow):
             )
 
     def download_manager(self):
-        while True:
-            # CAPTCHA resolution belongs to the same worker slot as the actual
-            # transfer. Otherwise each resolving task stops counting as active
-            # and the manager can exceed the configured concurrency limit.
-            active = sum(
-                1 for t in self.tasks
-                if t.status in ("Downloading", "Starting...", "Solving CAPTCHA...", "Waiting for you to solve CAPTCHA")
-            )
-            if active < self.max_workers:
-                for task in self.tasks:
-                    if task.status == "Pending":
-                        task.status = "Starting..."
-                        threading.Thread(target=self.download_worker, args=(task,), daemon=True).start()
-                        active += 1
-                        if active >= self.max_workers:
-                            break
-            
-            # Check for extraction
-            if self.extract_checkbox.isChecked():
-                self.check_extraction()
-                
-            time.sleep(1)
-            
+        """GUI-thread dispatch. Only release a slot after the worker exits."""
+        for uid, (task, thread) in list(self.workers.items()):
+            if thread.is_alive():
+                continue
+            del self.workers[uid]
+            if task.cancel_flag:
+                task.status = "Cancelled"
+            elif task.pause_flag and task.status != "Completed":
+                task.status = "Pending" if task.resume_requested else "Paused"
+                task.pause_flag = not task.resume_requested
+            task.resume_requested = False
+            self.trigger_history_save()
+
+        for task in self.tasks:
+            if len(self.workers) >= self.max_workers:
+                break
+            if task.status != "Pending" or task.uid in self.workers:
+                continue
+            task.status = "Starting..."
+            thread = threading.Thread(target=self._run_worker, args=(task,), daemon=True)
+            self.workers[task.uid] = (task, thread)
+            thread.start()
+        if self.extract_checkbox.isChecked():
+            self.check_extraction()
+
+    def _run_worker(self, task):
+        try:
+            if not self._stopped(task):
+                self.download_worker(task)
+        except Exception as exc:
+            task.status = "Error"
+            task.error_message = format_error_message(exc)
+            logging.exception("Transfer failed for task %s", task.uid)
+
+    def _stopped(self, task):
+        targets = self.offpeak_session_uids
+        if targets is not None and task.uid in targets and not offpeak.is_within_window(
+                _dt.datetime.now(), self.schedule):
+            task.pause_flag = True
+        return task.pause_flag or task.cancel_flag
+
+    def _reserve(self, task):
+        reserve_destination(task)
+        self.trigger_history_save()
+
     def manual_extract_selected(self):
         selected_tasks = self.get_selected_tasks()
         if not selected_tasks:
             QMessageBox.information(self, "No Selection", "Select one or more tasks to extract.")
             return
             
-        # Group tasks by folder name to extract batch-by-batch
+        # Group tasks by destination to extract batch-by-batch
         folders = {}
         for task in selected_tasks:
-            if task.folder_name not in folders:
-                folders[task.folder_name] = []
-            folders[task.folder_name].append(task)
+            if task.save_dir not in folders:
+                folders[task.save_dir] = []
+            folders[task.save_dir].append(task)
             
         to_extract = {}
-        for folder_name, tasks_in_folder in folders.items():
-            if any(t.status == "Extracting..." for t in tasks_in_folder):
+        for directory in folders:
+            batch = [t for t in self.tasks if t.save_dir == directory]
+            if any(t.uid in self.workers or t.is_update or
+                   (t.status != "Completed" and not t.status.startswith("Extract")) or
+                   t.status == "Extracting..." for t in batch):
+                QMessageBox.information(self, "Extraction", f"Finish all downloads in {directory} first.")
                 continue
-            to_extract[folder_name] = [t for t in self.tasks if t.folder_name == folder_name]
+            to_extract[directory] = batch
 
         # Re-extracting overwrites what's on disk, so confirm it first.
         already = [name for name, folder_tasks in to_extract.items() if self._already_extracted(folder_tasks)]
@@ -4373,10 +4432,8 @@ class MainWindow(QMainWindow):
                 for name in already:
                     to_extract.pop(name)
 
-        for folder_name, all_folder_tasks in to_extract.items():
-            # Remove from extracted set so it can be extracted again if needed
-            self.extracted_folders.discard(folder_name)
-            self.extracted_folders.add(folder_name)
+        for directory, all_folder_tasks in to_extract.items():
+            self.extracted_folders.add(directory)
 
             # An explicit "Extract Now" always extracts, even over existing files.
             threading.Thread(target=self.extract_folder, args=(all_folder_tasks, True), daemon=True).start()
@@ -4385,12 +4442,12 @@ class MainWindow(QMainWindow):
         # Group tasks by folder
         folders = {}
         for task in self.tasks:
-            if task.folder_name not in folders:
-                folders[task.folder_name] = []
-            folders[task.folder_name].append(task)
+            if task.save_dir not in folders:
+                folders[task.save_dir] = []
+            folders[task.save_dir].append(task)
             
-        for folder_name, tasks_in_folder in folders.items():
-            if folder_name in self.extracted_folders:
+        for directory, tasks_in_folder in folders.items():
+            if directory in self.extracted_folders or any(t.uid in self.workers for t in tasks_in_folder):
                 continue
 
             # Never auto-extract an app-update download.
@@ -4400,7 +4457,7 @@ class MainWindow(QMainWindow):
             valid_extraction_statuses = {"Completed", "Extracted", "Extracting..."}
             if tasks_in_folder and all(t.status in valid_extraction_statuses for t in tasks_in_folder):
                 if all(t.status == "Extracted" for t in tasks_in_folder):
-                    self.extracted_folders.add(folder_name)
+                    self.extracted_folders.add(directory)
                     continue
                     
                 # If ANY task in this folder is currently Extracting..., don't spawn another thread
@@ -4412,13 +4469,16 @@ class MainWindow(QMainWindow):
                 for task in tasks_in_folder:
                     self._notify_task_if_new(task)
 
-                self.extracted_folders.add(folder_name)
+                self.extracted_folders.add(directory)
+                if not self._archive_volumes(tasks_in_folder):
+                    continue
                 threading.Thread(target=self.extract_folder, args=(tasks_in_folder,), daemon=True).start()
 
     @staticmethod
-    def _archive_volumes(save_dir):
+    def _archive_volumes(tasks):
         """First volume of each archive in save_dir, i.e. what the extractor is given."""
-        files = sorted(os.listdir(save_dir))
+        save_dir = tasks[0].save_dir
+        files = sorted(t.filename for t in tasks if t.save_dir == save_dir and os.path.isfile(t.filepath))
         vols = []
         for f in files:
             # 1. Main multipart start (.part01.rar, .part1.rar)
@@ -4427,12 +4487,9 @@ class MainWindow(QMainWindow):
             # 2. Sequential start (.001)
             elif re.search(r'\.001$', f):
                 vols.append(os.path.join(save_dir, f))
-            # 3. Standalone .rar or .zip (not part of a sequence)
-            elif f.lower().endswith(('.rar', '.zip')) and not re.search(r'\.part\d+\.rar$', f, re.IGNORECASE):
+            # 3. Standalone archives (not part of a sequence)
+            elif f.lower().endswith(('.rar', '.zip', '.7z', '.tar', '.gz', '.xz', '.bz2', '.tgz')) and not re.search(r'\.part\d+\.rar$', f, re.IGNORECASE):
                 vols.append(os.path.join(save_dir, f))
-        if not vols and files:
-            # Fallback to just the first file alphabetically
-            vols.append(os.path.join(save_dir, files[0]))
         return vols
 
     @staticmethod
@@ -4499,7 +4556,7 @@ class MainWindow(QMainWindow):
             return True
         save_dir = tasks_in_folder[0].save_dir
         try:
-            vols = self._archive_volumes(save_dir)
+            vols = self._archive_volumes(tasks_in_folder)
         except OSError:
             return False
         seven_zip = self._find_extractor()[2]
@@ -4513,7 +4570,6 @@ class MainWindow(QMainWindow):
 
     def extract_folder(self, tasks_in_folder, force=False):
         save_dir = tasks_in_folder[0].save_dir
-        folder_name = tasks_in_folder[0].folder_name
 
         for t in tasks_in_folder:
             t.status = "Extracting..."
@@ -4525,13 +4581,12 @@ class MainWindow(QMainWindow):
             return any(t.cancel_flag for t in tasks_in_folder)
 
         try:
-            vols_to_extract = self._archive_volumes(save_dir)
+            vols_to_extract = self._archive_volumes(tasks_in_folder)
             if not vols_to_extract:
                 for t in tasks_in_folder:
                     t.status = "Extract Error (No File)"
                     t.error_message = f"No archive file was found in {save_dir}."
-                if folder_name in self.extracted_folders:
-                    self.extracted_folders.remove(folder_name)
+                self.extracted_folders.discard(save_dir)
                 return
 
             extractor_type, base_cmd, seven_zip = self._find_extractor()
@@ -4539,8 +4594,7 @@ class MainWindow(QMainWindow):
                 for t in tasks_in_folder:
                     t.status = "Extract Error (No extractor found)"
                     t.error_message = "No supported extractor was found. Install 7-Zip or WinRAR, then retry extraction."
-                if folder_name in self.extracted_folders:
-                    self.extracted_folders.remove(folder_name)
+                self.extracted_folders.discard(save_dir)
                 return
 
             listings = [list_archive(seven_zip, vol) if seven_zip else None for vol in vols_to_extract]
@@ -4606,16 +4660,14 @@ class MainWindow(QMainWindow):
             for t in tasks_in_folder:
                 t.status = "Extract Error (Corrupt?)"
                 t.error_message = f"Extractor failed with exit code {e.returncode}. The archive may be corrupt, incomplete, or password-protected."
-            if folder_name in self.extracted_folders:
-                self.extracted_folders.remove(folder_name)
+            self.extracted_folders.discard(save_dir)
             self.trigger_history_save()
         except Exception as e:
             logging.error(f"Extraction error: {e}", exc_info=True)
             for t in tasks_in_folder:
                 t.status = f"Extract Error"
                 t.error_message = f"Extraction failed: {format_error_message(e)}"
-            if folder_name in self.extracted_folders:
-                self.extracted_folders.remove(folder_name)
+            self.extracted_folders.discard(save_dir)
             self.trigger_history_save()
 
     def get_direct_link(self, task):
@@ -4667,7 +4719,12 @@ class MainWindow(QMainWindow):
 
         url = url or task.link
         headers = {"User-Agent": f"PlatinumSpoon/{CURRENT_VERSION}"}
+        if self._stopped(task):
+            return
         self._adopt_server_filename(task, url, headers)
+        if self._stopped(task):
+            return
+        self._reserve(task)
         if self._download_segmented(task, url, headers):
             return
 
@@ -4681,49 +4738,24 @@ class MainWindow(QMainWindow):
         try:
             with contextlib.closing(urllib.request.urlopen(req, timeout=30)) as r:
                 status = getattr(r, "status", 200) or 200
-                content_range = r.headers.get("Content-Range")
-                content_length = r.headers.get("Content-Length")
-                if status == 206:
-                    cr = parse_content_range(content_range)
-                    if cr is None:
-                        raise IOError(
-                            "Server sent an invalid Content-Range for a resumed download: "
-                            f"{content_range!r}")
-                    start, _end, cr_total = cr
-                    if start != initial_size:
-                        if start == 0:
-                            # Server ignored the resume offset and sent the whole
-                            # file: restart cleanly instead of appending a copy.
-                            initial_size = 0
-                        else:
-                            try:
-                                os.remove(task.filepath)
-                            except OSError:
-                                pass
-                            task.downloaded_bytes = 0
-                            raise IOError(
-                                f"Server resumed at byte {start}, expected {initial_size}; "
-                                "the partial file was removed. Retry to start the download again.")
-                    task.total_bytes = cr_total or task.total_bytes
-                    mode = "wb" if initial_size == 0 else "ab"
-                else:
-                    # Server ignored Range (or none asked) -> full body, restart.
-                    task.total_bytes = int(content_length) if content_length else 0
-                    initial_size = 0
-                    mode = "wb"
+                initial_size, task.total_bytes = response_plan(status, r.headers, initial_size)
+                mode = "ab" if initial_size else "wb"
+                if self._stopped(task):
+                    return
                 task.downloaded_bytes = initial_size
 
                 now = time.time()
                 samples = deque([(now, task.downloaded_bytes)])
                 with open(task.filepath, mode) as f:
                     while True:
-                        if task.pause_flag:
+                        if self._stopped(task) and task.pause_flag:
                             task.status = "Paused"; task.speed = 0; return
                         if task.cancel_flag:
                             task.status = "Cancelled"; task.speed = 0; return
                         chunk = r.read(65536)
                         if not chunk:
                             break
+                        self.limiter.consume(len(chunk))
                         f.write(chunk)
                         task.downloaded_bytes += len(chunk)
                         now = time.time()
@@ -4738,22 +4770,7 @@ class MainWindow(QMainWindow):
                             task.progress = min(
                                 100.0, (task.downloaded_bytes / task.total_bytes) * 100)
 
-            actual_size = os.path.getsize(task.filepath)
-            task.downloaded_bytes = actual_size
-            if task.total_bytes > 0 and actual_size != task.total_bytes:
-                if actual_size > task.total_bytes:
-                    # More bytes than the server said: the file is corrupt
-                    # (e.g. a resume appended a duplicate copy). Start over next time.
-                    try:
-                        os.remove(task.filepath)
-                    except OSError:
-                        pass
-                    task.downloaded_bytes = 0
-                    task.progress = 0.0
-                self.trigger_history_save()
-                raise IOError(
-                    f"Downloaded file size is {actual_size} bytes but the server file is "
-                    f"{task.total_bytes} bytes.")
+            task.downloaded_bytes = check_size(task.filepath, task.total_bytes)
             task.progress = 100
             task.speed = 0
             task.status = "Completed"
@@ -4798,8 +4815,7 @@ class MainWindow(QMainWindow):
         """Links like bzzhr.to/<id> carry no file name, so the task would be
         named after the id with no extension. Before anything is written, take
         the name the server sends (Content-Disposition) instead."""
-        if os.path.splitext(task.filename)[1] or os.path.exists(task.filepath) \
-                or os.path.exists(segment_state_path(task.filepath)):
+        if os.path.splitext(task.filename)[1] or task.output_id:
             return
         try:
             req = urllib.request.Request(url, headers={**headers, "Range": "bytes=0-0"})
@@ -4831,11 +4847,9 @@ class MainWindow(QMainWindow):
             return True
         if not ranges or total <= 0:
             if resuming:
-                # A half-done segmented file can't be continued without ranges;
-                # its size isn't the downloaded byte count, so start over.
-                for p in (state, task.filepath):
-                    if os.path.exists(p):
-                        os.remove(p)
+                self._update_download_failed(task, IOError(
+                    "Server no longer supports ranges. Use Force Redownload to restart."))
+                return True
             return False
         if total < 2 * MIN_SEGMENT and not resuming:
             return False  # too small to be worth splitting
@@ -4856,16 +4870,16 @@ class MainWindow(QMainWindow):
             if dur > 0:
                 task.speed = ((done - samples[0][1]) / dur) / (1024 * 1024)
 
-        # Same per-download share of the global limit as the curl transport.
-        limit_mb_s = self.settings.get("bandwidth_limit", 0)
-        max_workers = self.settings.get("max_workers", 3)
-        bytes_per_second = (limit_mb_s * 1024 * 1024) / max_workers if limit_mb_s > 0 and max_workers > 0 else 0
-
+        if self._stopped(task):
+            return True
+        sequential = not task.segmented and not resuming
+        task.segmented = True
+        self.trigger_history_save()
         try:
             finished = SegmentedDownload(
                 url, task.filepath, total, connections=connections, headers=headers,
-                should_stop=lambda: task.pause_flag or task.cancel_flag,
-                on_progress=on_progress, bytes_per_second=bytes_per_second,
+                should_stop=lambda: self._stopped(task),
+                on_progress=on_progress, limiter=self.limiter, sequential_partial=sequential,
             ).run()
         except Exception as e:
             task.speed = 0
@@ -4876,6 +4890,7 @@ class MainWindow(QMainWindow):
             # Progress is saved beside the file; Start/Resume continues it.
             task.status = "Cancelled" if task.cancel_flag else "Paused"
             return True
+        task.segmented = False
         task.downloaded_bytes = total
         task.progress = 100
         task.status = "Completed"
@@ -4966,7 +4981,7 @@ class MainWindow(QMainWindow):
             task.status = "Cancelled"
             return
             
-        if task.pause_flag:
+        if self._stopped(task):
             task.status = "Paused"
             return
 
@@ -4995,6 +5010,7 @@ class MainWindow(QMainWindow):
                     self.trigger_history_save()
                     return
                 
+            self._reserve(task)
             initial_size = 0
             if os.path.exists(task.filepath):
                 initial_size = os.path.getsize(task.filepath)
@@ -5064,61 +5080,21 @@ class MainWindow(QMainWindow):
                         task.error_message = f"Download request failed. Server returned HTTP {r.status_code}."
                     return
                     
-                if r.status_code == 200 and initial_size > 0:
-                    # server ignores range header, restart from beginning
-                    mode = 'wb'
-                    initial_size = 0
-
-                if r.status_code == 206:
-                    cr = parse_content_range(r.headers.get('content-range', ''))
-                    if cr is None:
-                        raise IOError(
-                            "Server sent an invalid Content-Range for a resumed download: "
-                            f"{r.headers.get('content-range', '')!r}")
-                    start, _end, cr_total = cr
-                    if start != initial_size:
-                        if start == 0:
-                            # Server ignored the resume offset and sent the whole
-                            # file: restart cleanly instead of appending a copy.
-                            mode = 'wb'
-                            initial_size = 0
-                        else:
-                            try:
-                                os.remove(task.filepath)
-                            except OSError:
-                                pass
-                            task.downloaded_bytes = 0
-                            raise IOError(
-                                f"Server resumed at byte {start}, expected {initial_size}; "
-                                "the partial file was removed. Retry to start the download again.")
-                    task.total_bytes = cr_total or task.total_bytes
-                else:
-                    try:
-                        length = int(r.headers.get('content-length', 0))
-                    except (TypeError, ValueError):
-                        length = 0
-                    if length > 0:
-                        task.total_bytes = length
-
+                initial_size, expected = response_plan(r.status_code, r.headers, initial_size)
+                task.total_bytes = expected or total_size
+                mode = "ab" if initial_size else "wb"
+                if self._stopped(task):
+                    return
                 task.downloaded_bytes = initial_size
 
                 start_time = time.time()
-                last_time = start_time
-                bytes_since_last = 0
                 # Keep a short history instead of reporting only the latest
                 # half-second burst of socket data.
                 speed_samples = deque([(start_time, task.downloaded_bytes)])
                 
                 with open(task.filepath, mode) as f:
-                    limit_mb_s = self.settings.get("bandwidth_limit", 0)
-                    max_workers = self.settings.get("max_workers", 3)
-                    
-                    limit_bytes_s = 0
-                    if limit_mb_s > 0 and max_workers > 0:
-                        limit_bytes_s = (limit_mb_s * 1024 * 1024) / max_workers
-                    
                     for chunk in r.iter_content(chunk_size=8192*8):
-                        if task.pause_flag:
+                        if self._stopped(task) and task.pause_flag:
                             task.status = "Paused"
                             task.speed = 0
                             return
@@ -5128,20 +5104,12 @@ class MainWindow(QMainWindow):
                             return
                             
                         if chunk:
+                            self.limiter.consume(len(chunk))
                             f.write(chunk)
                             size = len(chunk)
                             task.downloaded_bytes += size
-                            bytes_since_last += size
                             
                             now = time.time()
-                            
-                            # Simple Token Bucket / Sleep for Bandwidth Limiting
-                            if limit_bytes_s > 0:
-                                expected_time = bytes_since_last / limit_bytes_s
-                                actual_time = now - last_time
-                                if expected_time > actual_time:
-                                    time.sleep(expected_time - actual_time)
-                                    now = time.time()
                             
                             speed_samples.append((now, task.downloaded_bytes))
                             while len(speed_samples) > 1 and now - speed_samples[0][0] > 3:
@@ -5156,27 +5124,7 @@ class MainWindow(QMainWindow):
                                 task.progress = min(
                                     100.0, (task.downloaded_bytes / task.total_bytes) * 100)
 
-                            if now - last_time > 0.5:
-                                last_time = now
-                                bytes_since_last = 0
-
-                actual_size = os.path.getsize(task.filepath)
-                task.downloaded_bytes = actual_size
-                if task.total_bytes > 0 and actual_size != task.total_bytes:
-                    if actual_size > task.total_bytes:
-                        # More bytes than the server said: the file is corrupt
-                        # (e.g. a resume appended a duplicate copy). Start over next time.
-                        try:
-                            os.remove(task.filepath)
-                        except OSError:
-                            pass
-                        task.downloaded_bytes = 0
-                        task.progress = 0.0
-                    self.trigger_history_save()
-                    raise IOError(
-                        f"Downloaded file size is {actual_size} bytes but the server file is "
-                        f"{task.total_bytes} bytes.")
-
+                task.downloaded_bytes = check_size(task.filepath, task.total_bytes)
                 task.progress = 100
                 task.speed = 0
                 task.status = "Completed"

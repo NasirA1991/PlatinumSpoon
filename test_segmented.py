@@ -151,7 +151,7 @@ def test_resume_from_single_connection_partial():
             f.write(DATA[:5 * 1024 * 1024])  # what the old one-connection path leaves
         url, stats, srv = serve()
         try:
-            assert _download(url, path, connections=4) is True
+            assert _download(url, path, connections=4, sequential_partial=True) is True
         finally:
             srv.shutdown()
         assert _read(path) == DATA
@@ -216,6 +216,41 @@ def test_content_range_parsers():
     assert S.content_range_total("bytes */200") == 200
     assert S.content_range_total("bytes 0-99/*") == 0
     assert S.content_range_total("") == 0
+
+
+def test_ambiguous_resume_preserves_files():
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "incomplete")
+        state = Path(S.state_path(path))
+        Path(path).write_bytes(bytes(32))
+        for raw in (None, "{", '{"total":64,"segments":[[0,64,0]]}',
+                    '{"total":32,"segments":[[0,8,8],[24,32,32]]}',
+                    '{"total":32,"segments":[[0,32,33]]}',
+                    '{"total":32,"segments":[[0,20,20],[15,32,32]]}'):
+            if raw:
+                state.write_text(raw)
+            try:
+                S.SegmentedDownload("unused", path, 32).run()
+            except IOError:
+                pass
+            else:
+                raise AssertionError(raw)
+            assert Path(path).read_bytes() == bytes(32)
+            assert not raw or state.read_text() == raw
+
+
+def test_checkpoint_precedes_writes():
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "new")
+        transfer = S.SegmentedDownload("unused", path, 32)
+        seen = []
+        transfer._worker = lambda worker: seen.append(os.path.isfile(S.state_path(path)))
+        try:
+            transfer.run()
+        except ConnectionError:
+            pass
+        assert seen == [True]
 
 
 if __name__ == "__main__":

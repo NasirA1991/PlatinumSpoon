@@ -53,6 +53,7 @@ def new_window(size_unit="Auto"):
     P.save_settings(settings)
     P.apply_theme(APP, "Dark")
     win = P.MainWindow()
+    win.manager_timer.stop()  # Demo rows must never start real transfers.
     win.resize(1360, 900)
     win.dir_input.setText(SAVE_DIR)
     win.size_unit = size_unit

@@ -63,7 +63,7 @@ def load_stats(path):
     return empty_stats()
 
 
-def _atomic_write_json(path, payload):
+def atomic_write_json(path, payload):
     folder = os.path.dirname(os.path.abspath(path))
     os.makedirs(folder, exist_ok=True)
     fd, temp_path = tempfile.mkstemp(
@@ -84,7 +84,7 @@ def _atomic_write_json(path, payload):
 
 def save_stats(stats, path):
     try:
-        _atomic_write_json(path, normalize_stats(stats))
+        atomic_write_json(path, normalize_stats(stats))
         return True
     except Exception:
         logging.exception("Failed to save statistics to %s", path)
@@ -120,13 +120,13 @@ def build_backup(settings, stats, app_version=None):
         "version": BACKUP_VERSION,
         "app_version": app_version or "",
         "exported_at": time.time(),
-        "settings": dict(settings),
+        "settings": validate_settings(settings),
         "stats": normalize_stats(stats),
     }
 
 
 def write_backup(path, settings, stats, app_version=None):
-    _atomic_write_json(
+    atomic_write_json(
         path, build_backup(settings, stats, app_version=app_version))
 
 
@@ -144,10 +144,91 @@ def read_backup(path):
         raise ValueError(
             "This is not a PlatinumSpoon settings and statistics backup.")
     version = raw.get("version")
-    if not isinstance(version, int) or version < 1 or version > BACKUP_VERSION:
+    if type(version) is not int or version < 1 or version > BACKUP_VERSION:
         raise ValueError(
             "This backup was created by a newer or unsupported version.")
     settings = raw.get("settings")
     if not isinstance(settings, dict):
         raise ValueError("The backup does not contain valid settings.")
-    return dict(settings), normalize_stats(raw.get("stats"))
+    return validate_settings(settings), validated_stats(raw.get("stats"))
+
+
+def validated_stats(raw):
+    import math
+    if not isinstance(raw, dict):
+        raise ValueError("Missing statistics.")
+    for key, default in empty_stats().items():
+        value = raw.get(key)
+        if (type(value) not in (int, float) or value < 0 or value > 2**63 - 1
+                or not math.isfinite(value) or (type(default) is int and type(value) is not int)
+                or (type(default) is float and value > 253402300799)):
+            raise ValueError(f"Invalid statistic: {key}")
+    return normalize_stats(raw)
+
+
+def validate_settings(settings):
+    """Only import known portable preferences. Never import a pending installer."""
+    import datetime
+    import scheduler
+
+    bounds = {"max_workers": (1, 10), "max_connections": (1, 16),
+              "captcha_timeout": (5, 120), "bandwidth_limit": (0, 1000)}
+    flags = {"extract_after_download", "auto_retry_errors", "show_solver_browser",
+             "skip_delete_confirmation", "show_warning_dialog", "start_with_windows",
+             "close_to_tray", "desktop_notifications", "arrange_reversed"}
+    choices = {"theme": ("Dark", "Light", "Navy", "Coffee", "Plum"),
+               "size_unit": ("Auto", "KB", "MB", "GB", "TB"),
+               "arrange_by": ("File Name", "Folder", "Status", "Progress",
+                              "Speed", "ETA", "Size", "Added", "None")}
+    result = {}
+    for key, value in settings.items():
+        if key in bounds:
+            low, high = bounds[key]
+            valid = type(value) is int and low <= value <= high
+        elif key in flags:
+            valid = type(value) is bool
+        elif key in choices:
+            valid = value in choices[key]
+        elif key in ("default_save_dir", "window_geometry"):
+            valid = isinstance(value, str) and "\x00" not in value
+            if key == "window_geometry":
+                valid = valid and value.isascii()
+        elif key == "column_widths":
+            valid = isinstance(value, dict) and all(
+                k in "0123456789" and len(k) == 1 and type(v) is int and 0 <= v <= 100000
+                for k, v in value.items())
+        elif key == "schedule":
+            if not isinstance(value, dict):
+                raise ValueError("Invalid schedule.")
+            plan = scheduler.default_schedule()
+            plan.update({k: v for k, v in value.items() if k in plan or k == "targets"})
+            targets = plan.get("targets")
+            valid = (all(type(plan[k]) is bool for k in ("enabled", "wake_timer", "keep_awake"))
+                     and plan["recurrence"] in ("once", "weekly")
+                     and isinstance(plan["days"], list)
+                     and all(type(day) is int and 0 <= day <= 6 for day in plan["days"])
+                     and (targets is None or (isinstance(targets, list) and
+                          all(isinstance(uid, str) for uid in targets)))
+                     and all(isinstance(plan[k], str) for k in ("start", "end", "date")))
+            if valid:
+                for field in ("start", "end"):
+                    scheduler.parse_hhmm(plan[field])
+                if plan["date"] or plan["recurrence"] == "once":
+                    datetime.date.fromisoformat(plan["date"])
+            value = plan
+        else:
+            continue
+        if not valid:
+            raise ValueError(f"Invalid preference: {key}")
+        result[key] = value
+    return result
+
+
+def persist_restore(settings_path, stats_path, settings, stats, old_settings):
+    """Only change live state after both writes succeed."""
+    atomic_write_json(settings_path, settings)
+    try:
+        atomic_write_json(stats_path, stats)
+    except OSError:
+        atomic_write_json(settings_path, old_settings)
+        raise
