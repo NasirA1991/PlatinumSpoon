@@ -1980,7 +1980,7 @@ class MainWindow(QMainWindow):
         self.tree.setColumnCount(8)
         self.tree.setSortingEnabled(False)
         self.tree.setHeaderLabels([
-            "Filename / Folder", "Sel", "Status", "Progress", "Speed",
+            "Filename / Folder", "", "Status", "Progress", "Speed",
             "ETA", "Size", "Added",
         ])
         self.size_unit = self.settings.get("size_unit", "MB")
@@ -1991,8 +1991,9 @@ class MainWindow(QMainWindow):
         self.tree.header().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.header().customContextMenuRequested.connect(self.show_header_menu)
         self.tree.header().setToolTip(
-            "Click a heading to sort; click it again to reverse. Click Sel "
-            "to restore the original queue order. Right-click for Size units.")
+            "Click a heading to sort; click it again to reverse. Click the "
+            "selection-column heading to restore the original queue order. "
+            "Right-click for Size units.")
 
         self.tree.setItemDelegate(ProgressBarDelegate(self.tree))
 
