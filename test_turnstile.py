@@ -63,6 +63,28 @@ def test_no_browser_error_lists_install_options():
         assert option in message, (option, message)
 
 
+def test_transient_browser_errors_are_detected():
+    for message in (
+        "no close frame received or sent",
+        "Event loop is closed",
+        "Target closed",
+        "Browser closed unexpectedly",
+        "WebSocket connection closed",
+        "Tab crashed",
+    ):
+        assert cf_turnstile._is_transient_browser_error(
+            RuntimeError(message)), message
+
+    for message in (
+        "CAPTCHA Timeout",
+        "Could not resolve direct link. POST /go returned HTTP 500.",
+        "HTTP 403",
+        "CAPTCHA was not solved after 10 seconds",
+    ):
+        assert not cf_turnstile._is_transient_browser_error(
+            RuntimeError(message)), message
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

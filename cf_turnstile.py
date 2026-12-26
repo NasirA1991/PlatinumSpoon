@@ -36,6 +36,26 @@ async def _evaluate(tab, *args, **kwargs):
     return _unwrap_remote(await tab.evaluate(*args, **kwargs))
 
 
+_TRANSIENT_BROWSER_ERROR_MARKERS = (
+    "no close frame received or sent",
+    "event loop is closed",
+    "target closed",
+    "browser closed",
+    "connection closed",
+    "websocket",
+    "web socket",
+    "session closed",
+    "tab crashed",
+    "failed to connect to browser",
+)
+
+
+def _is_transient_browser_error(exc):
+    """True for browser/CDP disconnects where a fresh browser can retry."""
+    text = str(exc).casefold()
+    return any(marker in text for marker in _TRANSIENT_BROWSER_ERROR_MARKERS)
+
+
 def find_browsers():
     """Return the Playwright Chromium shipped beside the application, or fall back to system browsers during dev."""
     app_dir = (
@@ -123,6 +143,7 @@ def find_browsers():
 
 class TurnstileSolver:
     MAX_ATTEMPTS = 2
+    RESOLVE_TRIES = 2
     # Extra time the user gets once the window is shown for a check that
     # didn't pass on its own (an interactive "Verify you are human").
     USER_SOLVE_TIME = 90
@@ -836,15 +857,37 @@ class TurnstileSolver:
         return self._submit(self._resolve_with_cleanup(link, notify))
 
     async def _resolve_with_cleanup(self, link, notify=None):
-        try:
-            return await self._resolve_direct_link_async(link, notify)
-        except Exception:
-            # Any failed resolution tears the browser down so a broken instance
-            # is never reused — reuse was causing repeated browser re-spawns that
-            # never reached the download page.
-            async with self._browser_lock:
-                await self._close_browser()
-            raise
+        last_error = None
+        for attempt in range(1, self.RESOLVE_TRIES + 1):
+            try:
+                return await self._resolve_direct_link_async(link, notify)
+            except Exception as exc:
+                last_error = exc
+                # A browser that disconnected can leave the task stuck in the
+                # "waiting for you" state; clear that before a fresh attempt.
+                if self._revealed and self._notify is not None:
+                    try:
+                        self._notify(False)
+                    except Exception:
+                        pass
+                self._revealed = False
+                # Any failed resolution tears the browser down so a broken
+                # instance is never reused — reuse was causing repeated browser
+                # re-spawns that never reached the download page.
+                async with self._browser_lock:
+                    await self._close_browser()
+                if (
+                    attempt >= self.RESOLVE_TRIES
+                    or not _is_transient_browser_error(exc)
+                ):
+                    raise
+                logger.warning(
+                    "TurnstileSolver: browser disconnected while resolving "
+                    "(%s); starting a fresh browser and retrying (%s/%s)",
+                    exc, attempt + 1, self.RESOLVE_TRIES,
+                )
+                await asyncio.sleep(1)
+        raise last_error
 
     @property
     def user_agent(self):

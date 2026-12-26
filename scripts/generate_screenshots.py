@@ -27,6 +27,7 @@ APP = QApplication.instance() or QApplication(sys.argv[:1])
 TMP = tempfile.mkdtemp(prefix="platinumspoon-shots-")
 P.get_settings_path = lambda: os.path.join(TMP, "settings.json")
 P.get_history_path = lambda: os.path.join(TMP, "history.json")
+P.get_stats_path = lambda: os.path.join(TMP, "stats.json")
 
 GB = 1024 ** 3
 MB = 1024 ** 2
