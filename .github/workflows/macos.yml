@@ -18,7 +18,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  tests:
+    if: vars.MACOS_ENABLED == 'true'
+    uses: ./.github/workflows/ci.yml
+
   macos:
+    needs: tests
     if: vars.MACOS_ENABLED == 'true'
     runs-on: macos-15-intel
     timeout-minutes: 45

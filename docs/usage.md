@@ -1,0 +1,118 @@
+# PlatinumSpoon user guide
+
+[Install and start](../README.md#install) · [Add links](#add-links) · [Queue](#manage-the-queue) · [Scheduling](#schedule-downloads) · [Backups](#backups-and-local-data) · [Troubleshooting](#troubleshooting)
+
+## Linux installation options
+
+Choose one format from the [latest release](https://github.com/NasirA1991/PlatinumSpoon/releases/latest). Run the commands in a folder containing just the version you downloaded.
+
+**AppImage** is the simplest option for most Linux desktops. To run it from a terminal, use
+
+```sh
+chmod +x PlatinumSpoon-*-x86_64.AppImage
+./PlatinumSpoon-*-x86_64.AppImage
+```
+
+**Portable archive** works if your desktop cannot open AppImages. Choose the file ending in `linux-x86_64.tar.gz`. Keep the extracted folder together.
+
+```sh
+tar -xzf PlatinumSpoon-*-linux-x86_64.tar.gz
+./PlatinumSpoon-*-linux-x86_64/PlatinumSpoon/PlatinumSpoon
+```
+
+**Flatpak** requires Flatpak and the KDE 6.12 runtime. If the runtime is missing and you have Flathub configured, install it with `flatpak install flathub org.kde.Platform//6.12`. The bundle can access your home directory. Choose a folder there for downloads.
+
+```sh
+flatpak install ./PlatinumSpoon-*-x86_64.flatpak
+flatpak run io.github.NasirA1991.PlatinumSpoon
+```
+
+**Arch Linux** users can choose [platinumspoon-bin](https://aur.archlinux.org/packages/platinumspoon-bin) for the packaged release or [platinumspoon-git](https://aur.archlinux.org/packages/platinumspoon-git) for the development version. The two packages conflict. The development version uses system dependencies, so install Chromium for browser checks and 7-Zip for extraction.
+
+## Add links
+
+Set **Save To** first. Each batch gets a subfolder there. For example, choosing `Downloads` and naming the batch `Holiday photos` saves the files in `Downloads/Holiday photos`. PlatinumSpoon groups files by their full destination folder. If a filename is already taken, the new download gets a number such as `photo (1).zip`. For multipart archives, use an empty folder so the names stay together.
+
+| What you have | What to do |
+| --- | --- |
+| A list of URLs | Paste one per line, check for duplicates, then click **Add to Queue**. |
+| Links copied from a web page | Click **Paste Clipboard**, review the box and keep one URL per line. Click **Add to Queue**. |
+| A page listing downloads | Click **Scan Web Page**, enter the address and review the results. Click **Add to Queue**. The scanner may miss links loaded by scripts. |
+| A text, HTML or DLC file | Drop the file onto the window or use **File → Import Links from File**. This adds items directly to the queue and skips URLs already queued. Multiple packages can create several batches. |
+
+Opening a DLC container requires an internet connection. PlatinumSpoon sends a key request to JDownloader's service and reads the link list locally.
+
+![Link entry box with example URLs](../assets/screenshot2.png)
+
+## Manage the queue
+
+**Checked files take priority over highlighted rows.** Clear other checkmarks before acting on one file. With no boxes checked, selecting a batch selects its contents for queue actions.
+
+![Expanded batch with pending, paused and active downloads](../assets/screenshot3.png)
+
+| Goal | Action |
+| --- | --- |
+| Take a break | Click **Pause** and wait for **Paused** before clicking **Start / Resume**. Some servers restart from zero. |
+| Recover after an error | Select the failed file and click **Retry**. **Force Redownload** lists existing files and asks before deleting them. Check every path before confirming. |
+| Remove entries | **Clear Done** removes completed, extracted and cancelled entries while keeping files. Pause or cancel active work and wait for it to stop before deleting. **Delete** acts on the selection and can also remove files if you check that option. |
+| Change the order | Drag rows, or click a column heading to sort and click again to reverse it. |
+| Find the files | Right-click and choose **Open Folder**. |
+| Copy a link | After a download starts, right-click and choose **Copy Direct Link**. **Copy Links** copies every resolved URL in the queue. These links can expire or grant temporary access. Keep them private. |
+
+### Extract archives
+
+Put every part of one archive in a fresh batch folder. For example, add `photos.part1.rar` and `photos.part2.rar` together. Enable **Auto-Extract** before the batch finishes, or right-click and choose **Extract Now** once all parts are present.
+
+Extraction writes into the batch folder and can overwrite files there. Leave room for both the archives and the unpacked files. **Cancel** during extraction stops the whole batch's extraction and keeps the archives.
+
+### Adjust speed and background behavior
+
+In **Tools → Settings → Downloads**, **Max Concurrent Downloads** controls how many files run at once. **Connections per Download** controls how many parts of an eligible file transfer in parallel. If a host keeps rejecting connections, try one file and one connection. **Global Bandwidth Limit** sets a shared budget in MB/s across active desktop downloads. Set it to **Unlimited** to remove the cap.
+
+In **Tools → Settings → General**, enable **Minimize to system tray when closing** to keep the app running on desktops with a tray. Use **File → Exit** to quit.
+
+**Auto Shutdown** can turn off the computer even if a download failed or was cancelled. Save other work before enabling it.
+
+## Schedule downloads
+
+Open **Tools → Download Scheduler** for the queue, or right-click selected files and choose **Schedule download at specific interval**. Set a one-time or weekly window. For an overnight window such as Friday 23:00 to Saturday 06:00, select Friday.
+
+Keep the app running and the computer awake. Windows also offers a wake option. Cancelled files stay cancelled until you restart them. A browser check may take time to close, but the scheduled transfer pauses at the end of its window.
+
+## Backups and local data
+
+Open **Tools → Statistics → Back Up Settings & Stats**. The JSON backup contains preferences and lifetime totals. Copy your downloads and queue history separately. **Restore Backup** replaces saved preferences and totals, so use your own backups and check the save directory after changing computers.
+
+To locate the local files, open your home folder (`%USERPROFILE%` on Windows or `~` on Linux and macOS). Show hidden files if necessary. Close PlatinumSpoon before copying queue data.
+
+| File | Contents |
+| --- | --- |
+| `.platinumspoon_settings.json` | Preferences and schedule |
+| `.platinumspoon_history.json` | Queue, original links and paths |
+| `.platinumspoon_stats.json` | Lifetime totals |
+| `.platinumspoon_offpeak_report.jsonl` | Scheduled download summaries |
+| `.platinumspoon.log` | Diagnostic messages |
+
+Keep each `.segments.json` file beside its unfinished download. It records which parts have arrived. The displayed file size alone can be misleading. If a progress file is damaged, the app stops and keeps the partial file. Use **Force Redownload** for a clean start.
+
+When upgrading from v1.7.1 or earlier, a partial file may lack the information needed to identify it. In that case the app keeps the original and starts a numbered copy. Check available space before resuming large batches.
+
+## Updates
+
+Use **Help → Check for Updates**. Packaged builds also check GitHub automatically.
+
+- **Windows portable** can download an update into the queue. Installation requires internet access to check the ZIP against the release checksum. If verification fails, the app keeps your current version. Choose **Install now** to restart or **Install on next open** to defer it.
+- **Linux** users can download the new version in the same format or update through their AUR helper.
+- **Source installations** can update their checkout and repeat the [dependency installation](../CONTRIBUTING.md#run-from-source).
+
+## Troubleshooting
+
+| Symptom | What to try |
+| --- | --- |
+| Nothing starts | Check the intended files and click **Start / Resume**. Adding links alone leaves them queued. |
+| A browser check times out | Under **Tools → Settings → Downloads**, enable **Show the CAPTCHA browser window**, increase **CAPTCHA Solve Timeout**, save and restart the app. Click **Retry** and complete the check. |
+| I downloaded a web page | Get the actual file URL or try **Scan Web Page**. Only the [listed hosts](../README.md#supported-hosts) have special handling. |
+| An archive will not open | Check that every part completed in the same folder. If available, compare each file with the publisher's checksum. If progress data was lost or a file is damaged, keep a copy and use **Force Redownload** on the affected file. |
+| Extraction cannot find a program | Keep the entire release folder together. For source installations, install 7-Zip and restart PlatinumSpoon. |
+
+Still stuck? Select the failed item, click **Copy Error Details** and [report the problem](../CONTRIBUTING.md#report-a-problem). The app omits raw logs and masks URLs. Review the text for other private details before posting.

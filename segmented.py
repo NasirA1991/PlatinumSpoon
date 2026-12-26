@@ -8,6 +8,7 @@ doesn't make NTFS zero-fill everything before it. Progress lives in a small
 where every segment stopped.
 """
 import json
+import tempfile
 import os
 import re
 import sys
@@ -92,24 +93,29 @@ def _make_sparse(f):
         pass
 
 
-class _Throttle:
-    """Shared bytes-per-second budget across a download's connections."""
+class BandwidthLimiter:
+    """Shared bytes-per-second budget across all transfers."""
 
     def __init__(self, bytes_per_second):
         self.rate = bytes_per_second
         self.lock = threading.Lock()
         self.next_time = time.monotonic()
 
-    def consume(self, n, stop):
-        if self.rate <= 0:
-            return
+    def set_rate(self, rate):
         with self.lock:
+            self.rate = rate
+            self.next_time = time.monotonic()
+
+    def consume(self, n, stop=None):
+        with self.lock:
+            if self.rate <= 0:
+                return
             now = time.monotonic()
             start = max(now, self.next_time)
             self.next_time = start + n / self.rate
-            wait = start - now
+            wait = self.next_time - now
         if wait > 0:
-            stop.wait(wait)
+            (stop.wait if stop is not None else time.sleep)(wait)
 
 
 class _Segment:
@@ -134,14 +140,16 @@ class SegmentedDownload:
     few times a second from the thread calling run()."""
 
     def __init__(self, url, path, total, connections=4, headers=None,
-                 should_stop=None, on_progress=None, bytes_per_second=0, timeout=30):
+                 should_stop=None, on_progress=None, bytes_per_second=0, timeout=30,
+                 limiter=None, sequential_partial=False):
         self.url, self.path, self.total = url, path, total
         self.connections = max(1, int(connections))
         self.headers = dict(headers or {})
         self.should_stop = should_stop or (lambda: False)
         self.on_progress = on_progress or (lambda n: None)
         self.timeout = timeout
-        self.throttle = _Throttle(bytes_per_second)
+        self.throttle = limiter or BandwidthLimiter(bytes_per_second)
+        self.sequential_partial = sequential_partial
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.segments = []
@@ -151,30 +159,50 @@ class SegmentedDownload:
 
     # -- state ---------------------------------------------------------------
     def _load_state(self):
-        """Segments from a previous run, or a fresh plan. A partial file left by
-        a plain single-connection download counts as its first bytes done."""
+        """Only explicitly sequential files have a contiguous prefix."""
         size = os.path.getsize(self.path) if os.path.exists(self.path) else 0
+        checkpoint = state_path(self.path)
+        if not os.path.lexists(checkpoint):
+            if size and (not self.sequential_partial or size > self.total):
+                raise IOError("Unverified partial file. Move it aside before restarting.")
+            self.segments = [_Segment(0, self.total, size)] if self.total else []
+            return
         try:
-            with open(state_path(self.path), encoding="utf-8") as f:
+            with open(checkpoint, encoding="utf-8") as f:
                 data = json.load(f)
-            if data.get("total") == self.total and size <= self.total and os.path.exists(self.path):
-                self.segments = [_Segment(s, e, p) for s, e, p in data["segments"]]
-                return
-        except (OSError, ValueError, KeyError, TypeError):
-            pass
-        done = size if 0 < size <= self.total else 0
-        if size > self.total:
-            os.remove(self.path)  # stale/different file; start over
-        self.segments = [_Segment(0, self.total, done)] if self.total else []
+            if (not isinstance(data, dict) or type(data.get("total")) is not int
+                    or data["total"] != self.total or size > self.total
+                    or not os.path.isfile(self.path) or not isinstance(data["segments"], list)):
+                raise ValueError
+            cursor = 0
+            plan = []
+            for start, end, pos in sorted(data["segments"]):
+                if (any(type(x) is not int for x in (start, end, pos))
+                        or start != cursor or not start < end <= self.total
+                        or not start <= pos <= end or (pos > start and pos > size)):
+                    raise ValueError
+                plan.append(_Segment(start, end, pos))
+                cursor = end
+            if cursor != self.total:
+                raise ValueError
+            self.segments = plan
+        except (ValueError, TypeError, KeyError) as exc:
+            raise IOError("Invalid download checkpoint. Use Force Redownload to restart.") from exc
 
     def _save_state(self):
         with self.lock:
             data = {"total": self.total,
                     "segments": [[s.start, s.end, s.pos] for s in self.segments]}
-        tmp = state_path(self.path) + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        os.replace(tmp, state_path(self.path))
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(self.path)))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, state_path(self.path))
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
 
     def downloaded(self):
         with self.lock:
@@ -213,8 +241,8 @@ class SegmentedDownload:
             self.url, headers={**self.headers, "Range": f"bytes={seg.pos}-{seg.end - 1}"})
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             status = getattr(r, "status", 200) or 200
-            m = re.match(r"bytes (\d+)-", r.headers.get("Content-Range") or "")
-            if status != 206 or not m or int(m.group(1)) != seg.pos:
+            cr = parse_content_range(r.headers.get("Content-Range"))
+            if status != 206 or not cr or cr[0] != seg.pos or cr[2] != self.total:
                 raise RangeNotSupported(f"server answered {status} to a range request")
             while not self.stop.is_set():
                 with self.lock:
@@ -231,15 +259,16 @@ class SegmentedDownload:
                     # end may have shrunk meanwhile (split); never write past it.
                     n = min(len(data), seg.end - seg.pos)
                     offset = seg.pos
-                if n > 0:
-                    fh.seek(offset)
-                    fh.write(data[:n])
-                    with self.lock:
+                    # Hold the plan lock until the write commits so a split cannot race it.
+                    if n > 0:
+                        fh.seek(offset)
+                        if fh.write(data[:n]) != n:
+                            raise IOError("Short file write")
                         seg.pos += n
 
     def _worker(self, worker):
         failures = 0
-        with open(self.path, "r+b") as fh:
+        with open(self.path, "r+b", buffering=0) as fh:
             while not self.stop.is_set():
                 with self.lock:
                     seg = self._claim(worker)
@@ -299,22 +328,26 @@ class SegmentedDownload:
                 if self._split(max(self.segments, key=lambda s: s.remaining)) is None:
                     break
             self.active = count
-        for i in range(count):
-            t = threading.Thread(target=self._worker, args=(i,), daemon=True)
-            t.start()
-            threads.append(t)
+        self._save_state()
+        try:
+            for i in range(count):
+                t = threading.Thread(target=self._worker, args=(i,), daemon=True)
+                t.start()
+                threads.append(t)
 
-        last_save = time.monotonic()
-        while any(t.is_alive() for t in threads):
-            if self.should_stop():
-                self.stop.set()
-            time.sleep(0.25)
-            self.on_progress(self.downloaded())
-            if time.monotonic() - last_save > 1:
-                self._save_state()
-                last_save = time.monotonic()
-        for t in threads:
-            t.join()
+            last_save = time.monotonic()
+            while any(t.is_alive() for t in threads):
+                if self.should_stop():
+                    self.stop.set()
+                time.sleep(0.25)
+                self.on_progress(self.downloaded())
+                if time.monotonic() - last_save > 1:
+                    self._save_state()
+                    last_save = time.monotonic()
+        finally:
+            self.stop.set()
+            for t in threads:
+                t.join()
         self.on_progress(self.downloaded())
 
         if any(s.remaining for s in self.segments):
@@ -326,10 +359,10 @@ class SegmentedDownload:
         return self._finish()
 
     def _finish(self):
+        if os.path.getsize(self.path) != self.total or self.downloaded() != self.total:
+            raise IOError("Incomplete download. Saved progress retained.")
         try:
             os.remove(state_path(self.path))
-        except OSError:
+        except FileNotFoundError:
             pass
-        if os.path.getsize(self.path) != self.total:
-            raise IOError(f"downloaded file is {os.path.getsize(self.path)} bytes, expected {self.total}")
         return True

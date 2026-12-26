@@ -9,7 +9,6 @@ no-ops elsewhere.
 import datetime as dt
 import json
 import os
-import socket
 import subprocess
 import sys
 
@@ -198,17 +197,6 @@ def append_report(summary, path):
 # --------------------------------------------------------------------------
 # OS helpers — Windows-specific, no-op / graceful elsewhere.
 # --------------------------------------------------------------------------
-def check_connection(host="1.1.1.1", port=443, timeout=1.5):
-    # Called from a short-lived background probe thread (see MainWindow._offpeak_open),
-    # so it never blocks the GUI; the short timeout just bounds how long that probe
-    # lingers before the next poll retries.
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
-
-
 # ctypes SetThreadExecutionState flags
 _ES_CONTINUOUS = 0x80000000
 _ES_SYSTEM_REQUIRED = 0x00000001

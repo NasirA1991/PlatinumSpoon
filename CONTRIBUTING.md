@@ -1,45 +1,94 @@
 # Contributing to PlatinumSpoon
 
-First off, thank you for considering contributing to PlatinumSpoon! It's people like you that make such tools better.
+Looking for installation help? Start with the [ready-to-run downloads](README.md#install) or [troubleshooting guide](docs/usage.md#troubleshooting).
 
-## How to Contribute
+## Report a problem
 
-### 1. Branching strategy
-* `main` is the active development branch. Branch off `main` with a descriptive name (for example `feature/add-new-host` or `bugfix/fix-extraction-error`).
-* Open pull requests against **`main`**.
-* Keep pull requests focused; one feature/fix per PR makes review and the release changelog much easier.
+Search [existing issues](https://github.com/NasirA1991/PlatinumSpoon/issues) first. If you open a new issue, include
 
-### 2. Making changes
-* Follow the existing code style and conventions.
-* Keep commits atomic and write clear, concise commit messages.
-* Avoid new dependencies unless necessary; if you add one, update `requirements.txt` and the packaging scripts.
-* No local compilation is needed: GitHub Actions runs the tests and builds the Linux and Windows packages (the macOS workflow is currently paused).
+- Your OS, PlatinumSpoon version and installation method.
+- The host name or file type, the steps you took and what you expected.
+- What happened instead, including the queue status and any relevant error text.
 
-### 3. Testing
-* Run the headless suite before pushing:
-  ```sh
-  python -m pip install 'cryptography>=42'
-  for t in test_*.py; do python "$t" || break; done
-  ```
-  `test_extraction.py` also needs 7-Zip (`7zip`/`p7zip`) installed.
-* Since the app talks to live file hosts, also exercise the affected flow manually (adding links, pausing/resuming, extraction, updates, settings, solver browser).
-* If you add UI code, regenerate or update the screenshots with `python scripts/generate_screenshots.py` (or attach a screenshot to the PR).
+**Copy Error Details** copies the selected error and masks URLs. Older versions can include links and unrelated log entries. Review the text and screenshots before sharing. Remove tokens, private links and personal paths. Avoid uploading history, backups or entire logs.
 
-### 4. Version numbers and the changelog
-* Normal PRs do **not** bump the version. Maintainers bump it for a release.
-* A release bump updates **all** of these (checked by `python scripts/check_versions.py`):
-  * `CURRENT_VERSION` in `platinumspoon.py`
-  * the first `<release version="...">` in `packaging/linux/io.github.NasirA1991.PlatinumSpoon.metainfo.xml`
-  * the fallback `pkgver=` in `packaging/aur/platinumspoon-git/PKGBUILD.in`
-* Add a `## [vX.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md`; the Release workflow turns it into the GitHub release notes (`python scripts/release_notes.py X.Y.Z`).
+For feature requests, describe the task you want to accomplish and where the current workflow gets in the way.
 
-### 5. Submitting a pull request
-* Push your branch to your fork and open a PR against `main`.
-* Describe the problem, the fix and how you tested it. Screenshots are very welcome for UI changes.
+## Run from source
 
-### 6. Reporting bugs and requesting features
-* Check existing [issues](https://github.com/NasirA1991/PlatinumSpoon/issues) first.
-* Open a new issue with steps to reproduce, expected vs. actual behaviour, OS and app version, and relevant log lines (`~/.platinumspoon.log`).
+Install Git and Python. Python 3.13 matches the Windows and Linux release builders. Use a virtual environment so the dependencies stay local to your checkout.
 
-### 7. Releases (maintainers)
-See [MAINTAINING.md](MAINTAINING.md) and [packaging/README.md](packaging/README.md). In short: bump the version sources, add the changelog section, push `main`, then push a `v<version>` tag. GitHub Actions runs the tests, builds the Linux/Windows packages, creates the release, attaches checksums and publishes to the AUR when enabled. The Flatpak validation workflow can be dispatched manually or triggered with the `flatpak` PR label.
+```sh
+git clone https://github.com/NasirA1991/PlatinumSpoon.git
+cd PlatinumSpoon
+```
+
+**Linux or macOS**
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python platinumspoon.py
+```
+
+**Windows PowerShell**
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe platinumspoon.py
+```
+
+The remaining commands assume an activated environment. On Windows you can substitute `.\.venv\Scripts\python.exe` for `python`.
+
+For browser checks, the app looks for Chromium, Chrome, Edge or Brave. If none is found, close the app and install a browser in Playwright's cache with the following commands. Playwright is an optional install tool and is separate from the runtime requirements.
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+```
+
+For extraction on Linux and macOS, install a 7-Zip command such as `7z` or `7zz`. The checkout includes 7-Zip for Windows.
+
+### Command line
+
+The separate `downloader.py` script reads a text file with one trusted FuckingFast, DataNodes or BZZHR link per line. It derives output names from the links and runs in the current directory. Keep the hidden `.platinumspoon-*.json` progress record beside an unfinished file to resume it. The script returns a nonzero exit status if any file fails.
+
+```sh
+python /path/to/PlatinumSpoon/downloader.py link.txt
+```
+
+Use the desktop app for FileKeeper, direct links, parallel connections within a file and extraction.
+
+## Test your changes
+
+The suite uses standalone Python scripts. Standard `unittest` discovery can report success with zero tests. Install 7-Zip to exercise the archive tests. Install the runtime dependencies in `requirements.txt`. The Qt integration tests run offscreen with a temporary home directory. CI runs on Python 3.11 and 3.13.
+
+From the repository root in Bash, run
+
+```bash
+for t in test_*.py; do
+    echo "== $t =="
+    python "$t" || exit 1
+done
+python scripts/check_versions.py
+```
+
+In PowerShell, run
+
+```powershell
+foreach ($test in Get-ChildItem test_*.py) {
+    .\.venv\Scripts\python.exe $test.FullName
+    if ($LASTEXITCODE -ne 0) { throw $test.Name }
+}
+.\.venv\Scripts\python.exe scripts/check_versions.py
+```
+
+Also exercise the affected workflow in the desktop app. For transfer changes, compare the downloaded contents with a known file after a pause, restart and resume. For UI changes, attach a screenshot or regenerate the [demo screenshots](packaging/README.md#screenshots).
+
+## Submit a change
+
+Branch from `main` and open a focused pull request against `main`. Explain the problem, solution and checks you ran. Include a regression test for a bug fix. Update `requirements.txt` and affected packaging scripts if you introduce a dependency.
+
+Leave version bumps to maintainers. See the [release checklist](MAINTAINING.md#releasing) and [packaging guide](packaging/README.md).

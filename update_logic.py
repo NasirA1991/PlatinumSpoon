@@ -49,21 +49,6 @@ class UpdateCheckerThread(QThread):
             pass
         return 0.0
 
-    def _write_last_check(self, timestamp):
-        data = {}
-        try:
-            if os.path.exists(self.settings_path):
-                with open(self.settings_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-        except Exception:
-            pass
-        data["last_update_check"] = timestamp
-        try:
-            with open(self.settings_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=4)
-        except Exception:
-            pass
-        
     def run(self):
         try:
             if not hasattr(sys, "frozen") and not self.force:
@@ -102,18 +87,15 @@ class UpdateCheckerThread(QThread):
                         
                 if download_url:
                     self.update_available.emit(latest_version, data.get("body", "No changelog provided."), download_url)
-                    self._write_last_check(now)
                     self.check_finished.emit(now)
                     return
                     
             if self.force:
                 self.no_update_found.emit()
                     
-            self._write_last_check(now)
             self.check_finished.emit(now)
             
         except Exception as e:
-            self._write_last_check(time.time())
             self.check_finished.emit(time.time())
             if self.force:
                 self.error_checking.emit(str(e))
@@ -183,3 +165,30 @@ class UpdateDownloaderDialog(QDialog):
                     logging.debug("Failed to remove temp zip during cleanup", exc_info=True)
         finally:
             self.finished = True
+
+
+def extract_verified_update(repo, version, path, destination):
+    """Verify the exact release asset before extracting from the same handle."""
+    import hashlib
+    import zipfile
+
+    match = re.fullmatch(r"v(\d+\.\d+\.\d+)(?:-[\w.-]+)?", version or "")
+    if not match:
+        raise ValueError("Invalid release version.")
+    name = f"PlatinumSpoon-{match[1]}-windows-x86_64.zip"
+    url = f"https://github.com/{repo}/releases/download/{version}/SHA256SUMS"
+    with urllib.request.urlopen(url, timeout=20) as response:
+        lines = response.read(1024 * 1024).decode("utf-8").splitlines()
+    matches = [parts[0] for line in lines if len(parts := line.split()) == 2
+               and parts[1].lstrip("*") == name]
+    if len(matches) != 1 or not re.fullmatch("[0-9a-fA-F]{64}", matches[0]):
+        raise ValueError(f"No unique checksum for {name}.")
+    digest = hashlib.sha256()
+    with open(path, "rb") as archive:
+        for chunk in iter(lambda: archive.read(1024 * 1024), b""):
+            digest.update(chunk)
+        if digest.hexdigest() != matches[0].lower():
+            raise ValueError("Update checksum mismatch. Download a fresh copy.")
+        archive.seek(0)
+        with zipfile.ZipFile(archive) as bundle:
+            bundle.extractall(destination)

@@ -24,7 +24,6 @@ _SERVICE_KEY = b"cb99b5cbc24db398"
 _SERVICE_IV = b"9bc24cb995cb8db3"
 
 _SERVICE_URLS = (
-    "http://service.jdownloader.org/dlcrypt/service.php?srcType=dlc&destType=pylo&data=",
     "https://service.jdownloader.org/dlcrypt/service.php?srcType=dlc&destType=pylo&data=",
 )
 _RC_LEN = 88
