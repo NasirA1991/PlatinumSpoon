@@ -37,8 +37,13 @@ jobs:
             echo "Could not read CURRENT_VERSION from pyqt_downloader.py" >&2
             exit 1
           fi
+          prefix="v${declared}"
           if [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            version="${REF_NAME#v}"
+            case "$REF_NAME" in
+              "$prefix"|"$prefix"-*) ;;
+              *) echo "Tag $REF_NAME does not match CURRENT_VERSION $prefix" >&2; exit 1 ;;
+            esac
+            version="$declared"
           elif [ -n "$INPUT_VERSION" ]; then
             version="${INPUT_VERSION#v}"
           else
@@ -49,7 +54,7 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Building SilverSpoon $version"
+          echo "Building SilverSpoon $version (tag: $REF_NAME)"
       - name: Build source tarball
         id: package
         run: |
@@ -257,10 +262,12 @@ jobs:
       - name: Render PKGBUILD
         env:
           REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.source.outputs.version }}
           SHA256: ${{ needs.bundle.outputs.tarball_sha256 }}
         run: |
           sed -e "s|@REPO@|${REPO}|g" \
+              -e "s|@TAG@|${TAG}|g" \
               -e "s|@VERSION@|${VERSION}|g" \
               -e "s|@SHA256@|${SHA256}|g" \
               packaging/aur/silverspoon-bin/PKGBUILD.in \

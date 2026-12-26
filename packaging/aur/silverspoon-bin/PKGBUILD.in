@@ -15,7 +15,7 @@ optdepends=('chromium: alternative to the bundled CAPTCHA browser'
 provides=('silverspoon')
 conflicts=('silverspoon' 'silverspoon-git')
 options=('!strip' '!debug')
-source=("$pkgname-$pkgver.tar.gz::$url/releases/download/v$pkgver/SilverSpoon-$pkgver-linux-x86_64.tar.gz")
+source=("$pkgname-$pkgver.tar.gz::$url/releases/download/@TAG@/SilverSpoon-$pkgver-linux-x86_64.tar.gz")
 sha256sums=('@SHA256@')
 
 package() {

@@ -41,8 +41,9 @@ runners (no local compilation):
 - AUR `silverspoon-bin` (only when `vars.AUR_ENABLED == 'true'`, with the
   `AUR_USERNAME`, `AUR_EMAIL` and `AUR_SSH_PRIVATE_KEY` secrets)
 
-`workflow_dispatch` builds the artifacts without creating a release; pushing a
-matching `v*` tag creates the release and checksums. The AUR names
+`workflow_dispatch` builds the artifacts without creating a release (once the
+workflow is on the default branch); pushing a tag such as `v1.6.0` or
+`v1.6.0-fork.1` creates the release and checksums. The AUR names
 `silverspoon` and `silverspoon-git` belong to another maintainer, so this fork
 publishes `silverspoon-bin` instead. See `packaging/README.md`.
 

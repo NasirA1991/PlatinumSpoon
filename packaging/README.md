@@ -11,10 +11,11 @@ runners, so nothing has to be compiled locally:
 | `SilverSpoon-<ver>-x86_64.flatpak` | Flatpak bundle (requires `org.kde.Platform//6.12`) |
 | `SHA256SUMS` | checksums for all release assets |
 
-Pushing a tag `v<version>` whose name matches `CURRENT_VERSION` in
-`pyqt_downloader.py` builds everything, creates the GitHub release and (when
-enabled, see below) publishes the AUR package. `workflow_dispatch` builds the
-artifacts without creating a release.
+Pushing a tag `v<version>` (or a fork tag such as `v1.6.0-fork.1`) whose
+`v<version>` matches `CURRENT_VERSION` in `pyqt_downloader.py` builds
+everything, creates the GitHub release and (when enabled, see below) publishes
+the AUR package. `workflow_dispatch` builds the artifacts without creating a
+release (the workflow has to exist on the default branch for that trigger).
 
 ## AUR
 
