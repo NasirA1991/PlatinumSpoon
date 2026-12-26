@@ -42,6 +42,7 @@ pyinstaller --noconfirm --clean --noconsole --onedir \
     --distpath "$out" --workpath "$work/pyinstaller-build" --specpath "$work" \
     --add-data "$root/PlatinumSpoon.ico:." --add-data "$root/PlatinumSpoon.png:." \
     --add-data "$root/theme_assets:theme_assets" \
+    --add-data "$root/CHANGELOG.md:." \
     --add-binary "$work/7zz:." \
     --copy-metadata "curl_cffi" \
     --exclude-module "cv2" --exclude-module "numpy" \

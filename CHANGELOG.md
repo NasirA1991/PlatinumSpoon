@@ -6,55 +6,31 @@ All notable changes to this project will be documented in this file.
 
 ### Highlights
 
-**PlatinumSpoon** is the new name of this community-maintained fork of SilverSpoon. It is based on upstream v1.6.0 and gathers the community pull requests that made sense, the download-integrity fixes, and cross-platform packages built entirely by GitHub Actions. Existing SilverSpoon settings and history are copied to the new `~/.platinumspoon_*` files on first launch.
+**PlatinumSpoon** is a community-maintained fork of [SilverSpoon](https://github.com/billysams21/SilverSpoon) v1.6.0. It brings together the useful community pull requests, download-integrity fixes, and features inspired by the community forks [SilverSpoon Enhanced](https://github.com/srmtjpg/SilverSpoon-Enhanced) and [SilverSpoon Reforged](https://github.com/Churma16/SilverSpoon-Reforged).
 
-### Merged upstream pull requests
+### Added
 
-* **FuckingFast click-based solving, browser retries and cleanup (#53):** when the host page shows the htmx DOWNLOAD link (no classic Turnstile widget), the solver clicks it, reads the `HX-Redirect` header and never lets the browser download the file. Popup attempts are blocked. A failed browser start is retried up to three times, stray browsers holding the profile are killed, and the unclear "Bundled Playwright Chromium was not found" error was replaced with actionable browser instructions.
-* **Newer nodriver compatibility (#54):** `tab.evaluate()` results are unwrapped whether nodriver returns a plain value or a `RemoteObject`, so the URL check and FuckingFast fetch no longer fail with "Tab hijacked" or "Unexpected fetch result type".
-* **Linux Brave detection and clearer browser errors (#55):** Arch's `brave-bin` package (and the Brave snap) install `brave`, not `brave-browser`; both names plus the official Brave tarball path are now probed.
-* **UI improvements (#52):** right-click the queue header to switch size units (Auto/KB/MB/GB/TB, saved in settings); a sortable **Added** column on batch rows; distinct progress-bar colours for parent vs. child rows; the Live Status card sits in a resizable splitter; the speed graph keeps about 60 seconds of history.
-* **DLC container and link-file import (#37):** drag and drop or import JDownloader `.dlc` containers (decrypted through JDownloader's key service; needs internet) and any text-like link file (`.txt`, `.html`, `.json`, `.csv`, `.url`, ...). One-package imports ask for the folder name, duplicates are skipped, and `File -> Import DLC Container...` was added. Adds the `cryptography` dependency.
-* **Headless updater tests (#39):** unit tests for version parsing/comparison.
+- **Queue tools** — reversible sorting from column headings or View → Arrange by, drag-and-drop queue reordering, direct-link copying, and a web-page link scanner.
+- **Desktop integration** — system tray, desktop notifications, optional auto-shutdown when the queue finishes, and Start with Windows.
+- **Comfort features** — five themes (Dark, Light, Navy, Coffee, Plum), tabbed Settings, a responsive layout that restores window size and position, and an in-app changelog viewer.
+- **Imports and cleanup** — JDownloader .dlc and link-file import, size units, an Added column, safer extraction, and clearer resume handling.
+- **Reliable downloads** — merged upstream improvements to the browser solver (click-based FuckingFast solving, newer nodriver support, Linux Brave detection), plus verified resume ranges and final file sizes.
 
-### Download integrity
+### Fixed
 
-* **Resume offset validation:** a `206` response is only appended when its `Content-Range` starts at the requested offset; if the server sends the whole file from byte 0 the download restarts cleanly instead of appending a duplicate copy. Impossible offsets remove the corrupt partial and fail with a clear message (issues #43 and #47).
-* **Final-size verification:** both the urllib and curl download paths compare the final on-disk size with the expected total before marking a file **Completed**; short files keep their partial for resume, oversized files are treated as corrupt and removed.
-* **HTTP 416 handling:** uses the server's total (`bytes */total`) instead of trusting the local file size, so full or oversized partials are handled correctly.
-* **Progress never passes 100%.**
-* **Fragment-free `/go` headers:** FuckingFast verification requests strip the `#filename` fragment from `HX-Current-URL`/`Referer`.
-* **Packaged 7-Zip lookup:** the app now finds a bundled `7zz` next to the frozen executable, so the Linux tarball/AppImage/Flatpak and macOS app extract archives without system 7-Zip.
+- Short or oversized partial files are detected and handled instead of being marked complete.
+- Progress never exceeds 100%.
+- Stale browser-profile locks are cleared and the solver shuts down cleanly.
+- Selecting rows no longer changes which downloads are checked.
+- macOS and Linux browser discovery is broader.
 
-### Solver & platform support
+### Downloads
 
-* **Stale browser profile locks are cleared** before a new Chromium session starts; orphaned `SingletonLock`/`SingletonSocket` files no longer make launches fail with "Failed to connect to browser".
-* **Cleaner solver shutdown:** pending asyncio tasks are cancelled and an awaitable browser stop is given a timeout with a process-kill fallback, avoiding zombie browsers and shutdown hangs.
-* **macOS browser discovery:** the solver finds the bundled Playwright Chromium `.app`, the macOS Playwright cache (`~/Library/Caches/ms-playwright`) and system Chrome/Chromium/Edge/Brave in `/Applications`. The macOS app builder bundles Chromium, so all resolver hosts work there once packaged.
-* **Windows updater:** release lookups now select the Windows zip asset specifically (so a macOS zip in the same release can't be chosen), and the update/restart logic uses the new executable name.
-* **Legacy migration:** first launch copies `~/.silverspoon_settings.json` and `~/.silverspoon_history.json` to the new `~/.platinumspoon_*` names.
+Windows zip, Linux AppImage, Flatpak, portable tarball and source tarball. Arch users can install `platinumspoon-bin` or `platinumspoon-git` from the AUR. macOS packaging is paused while hosted runners are capacity-constrained.
 
-### New features in this fork
+### Credits
 
-* **Copy Direct Links:** resolved URLs are stored on each task; right-click → **Copy Direct Link**, or press **Copy Links** to copy every resolved link (one per line).
-* **Three new themes:** Navy, Coffee and Plum join Dark and Light (from SilverSpoon Enhanced).
-* **New icon and branding:** PlatinumSpoon name, app ID `io.github.NasirA1991.PlatinumSpoon`, new rounded platinum-spoon icon, and fresh screenshots.
-
-### Packaging & CI
-
-* **Linux:** AppImage (pinned appimagetool/runtime), Flatpak (org.kde.Platform 6.12), portable tarball (PyInstaller + Chromium + static 7-Zip) and source tarball.
-* **Windows:** portable zip with PyInstaller onedir, bundled Chromium and 7-Zip.
-* **macOS (paused):** `packaging/macos/build-app.sh` builds an x86_64 `.app`/DMG (runs on Apple Silicon via Rosetta 2) with bundled Chromium, 7-Zip and icon. The hosted macOS workflow is currently disabled by default because GitHub's macOS runners are capacity-constrained; set `MACOS_ENABLED=true` and dispatch it manually to re-enable.
-* **AUR:** `platinumspoon-bin` (release tarball) and `platinumspoon-git` (tracks `main`), published by the workflows when `AUR_ENABLED` and the AUR secrets are configured.
-* **Workflows split by task:** `CI` runs the tests; `Release` builds the source tarball, Linux bundle/AppImage/Flatpak and Windows zip, attaches `SHA256SUMS`, writes release notes from this changelog and publishes the AUR binary package; `Flatpak validation` checks the Flatpak on demand or on a labelled PR; `Publish AUR (git)` updates the git package on `main`; the `macOS package` workflow is manual-only and disabled by default.
-* **Tests:** CI installs `cryptography` for the DLC/link-file tests; new tests cover the Content-Range parser.
-* **Docs:** rewritten README, packaging guide, maintainer notes and refreshed screenshots.
-
-### Fixes & improvements
-
-* Clearer error when the solver cannot start, with actionable next steps (#53).
-* **View → Themes** now lists all five themes; the settings dialog offers them too.
-* No regressions to extraction, scheduler or updater; all headless tests pass.
+Upstream SilverSpoon by [billysams21](https://github.com/billysams21) and its contributors; features inspired by [SilverSpoon Enhanced](https://github.com/srmtjpg/SilverSpoon-Enhanced) by srmtjpg and [SilverSpoon Reforged](https://github.com/Churma16/SilverSpoon-Reforged) by Churma16.
 
 ## [v1.6.0] - 2026-10-17
 

@@ -218,6 +218,17 @@ QPushButton#darkRedBtn:hover {
     border-color: #942222;
 }
 
+QPushButton#primaryBtn:disabled,
+QPushButton#successBtn:disabled,
+QPushButton#warningBtn:disabled,
+QPushButton#dangerBtn:disabled,
+QPushButton#purpleBtn:disabled,
+QPushButton#darkRedBtn:disabled {
+    background-color: #12151a;
+    border-color: #1c2128;
+    color: #484f58;
+}
+
 /* Tree Widget / Task List */
 QTreeWidget {
     background-color: #101318;
@@ -254,6 +265,11 @@ QHeaderView::section {
     padding: 5px 8px;
     border: none;
     border-bottom: 1px solid #222731;
+}
+
+QHeaderView::section:hover {
+    background-color: #1c2128;
+    color: #c9d1d9;
 }
 
 /* CheckBox */
@@ -655,6 +671,17 @@ QPushButton#darkRedBtn:hover {
     background-color: #570918;
 }
 
+QPushButton#primaryBtn:disabled,
+QPushButton#successBtn:disabled,
+QPushButton#warningBtn:disabled,
+QPushButton#dangerBtn:disabled,
+QPushButton#purpleBtn:disabled,
+QPushButton#darkRedBtn:disabled {
+    background-color: #f6f8fa;
+    border-color: #e1e4e8;
+    color: #8c959f;
+}
+
 /* Tree Widget */
 QTreeWidget {
     background-color: #ffffff;
@@ -691,6 +718,11 @@ QHeaderView::section {
     padding: 5px 8px;
     border: none;
     border-bottom: 1px solid #d0d7de;
+}
+
+QHeaderView::section:hover {
+    background-color: #eaeef2;
+    color: #24292f;
 }
 
 /* CheckBox */

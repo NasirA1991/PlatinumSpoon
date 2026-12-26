@@ -90,6 +90,11 @@ Add these to the repository settings:
 - variable `AUR_ENABLED` = `true`
 - secrets `AUR_USERNAME`, `AUR_EMAIL`, `AUR_SSH_PRIVATE_KEY`
 
+The exact `gh` commands are in
+[packaging/README.md](packaging/README.md#aur-setup). The AUR account's public
+key must match the private key; avoid passphrases because the deploy action
+cannot prompt for one.
+
 Without the variable both AUR jobs are skipped. The package names
 `platinumspoon-bin` and `platinumspoon-git` must be free on the AUR (they were
 at the time of the rename; the established `silverspoon` / `silverspoon-git`

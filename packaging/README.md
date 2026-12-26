@@ -38,6 +38,24 @@ Add the same repository configuration used by the ATK Control repository:
 - variable `AUR_ENABLED=true`
 - secrets `AUR_USERNAME`, `AUR_EMAIL`, `AUR_SSH_PRIVATE_KEY`
 
+The public key registered on your AUR account must match the private key. Use
+an unencrypted key (or one without a passphrase): the deploy action cannot
+prompt for a passphrase.
+
+```sh
+gh variable set AUR_ENABLED -R NasirA1991/PlatinumSpoon --body true
+gh secret set AUR_USERNAME -R NasirA1991/PlatinumSpoon --body 'nasir91'
+gh secret set AUR_EMAIL -R NasirA1991/PlatinumSpoon --body 'you@example.com'
+gh secret set AUR_SSH_PRIVATE_KEY -R NasirA1991/PlatinumSpoon < ~/.ssh/aur_platinumspoon
+```
+
+After the key is accepted by AUR, publish the packages:
+
+```sh
+gh workflow run release.yml -R NasirA1991/PlatinumSpoon --ref v1.7.0
+gh workflow run aur-git.yml -R NasirA1991/PlatinumSpoon --ref main
+```
+
 Without the variable both AUR jobs are skipped.
 
 ## Local builds (development only)
@@ -70,7 +88,8 @@ python -m playwright install chromium
 pyinstaller --noconfirm --clean --noconsole --onedir --icon="PlatinumSpoon.ico" ^
   --add-binary "7z.exe;." --add-binary "7z.dll;." ^
   --add-data "PlatinumSpoon.ico;." --add-data "PlatinumSpoon.png;." ^
-  --add-data "theme_assets;theme_assets" --copy-metadata "curl_cffi" ^
+  --add-data "theme_assets;theme_assets" --add-data "CHANGELOG.md;." ^
+  --copy-metadata "curl_cffi" ^
   --name "PlatinumSpoon" platinumspoon.py
 # then copy Playwright Chromium into dist\PlatinumSpoon\playwright-chromium
 ```

@@ -48,6 +48,7 @@ def new_window(size_unit="Auto"):
     settings["show_warning_dialog"] = False
     settings["skip_delete_confirmation"] = True
     settings["auto_retry_errors"] = False
+    settings["arrange_by"] = "None"  # keep the curated demo order
     P.save_settings(settings)
     P.apply_theme(APP, "Dark")
     win = P.MainWindow()

@@ -15,6 +15,7 @@ import uuid
 import urllib.request
 import urllib.error
 import urllib.parse
+from pathlib import Path
 from collections import deque
 
 # Existing SilverSpoon users keep their queue/settings after the rename: copy
@@ -56,14 +57,18 @@ from PyQt6.QtWidgets import (
     QCheckBox, QDialog, QFormLayout, QSpinBox, QDialogButtonBox,
     QMessageBox, QInputDialog, QSplashScreen, QMenu, QStyledItemDelegate,
     QComboBox, QFrame, QGridLayout, QProgressBar, QSizePolicy,
-    QDateEdit, QRadioButton, QButtonGroup, QGroupBox, QSplitter
+    QDateEdit, QRadioButton, QButtonGroup, QGroupBox, QSplitter,
+    QSystemTrayIcon, QTabWidget, QTextBrowser
 )
 from PyQt6.QtGui import (
     QAction, QActionGroup, QDesktopServices, QIcon, QPixmap, QColor, QBrush, 
     QKeySequence, QPalette, QPainter, QLinearGradient, QPen, QFont,
     QPainterPath
 )
-from PyQt6.QtCore import Qt, QTimer, QUrl, QEvent, QRectF, QSize, QPointF, QDate, pyqtSignal, QLockFile
+from PyQt6.QtCore import (
+    Qt, QTimer, QUrl, QEvent, QRectF, QSize, QPointF, QDate, pyqtSignal,
+    QLockFile, QByteArray, QThread,
+)
 from theme_styles import (
     DARK_THEME_QSS, LIGHT_THEME_QSS,
     NAVY_THEME_QSS, COFFEE_THEME_QSS, PLUM_THEME_QSS,
@@ -315,6 +320,62 @@ class BatchItem(QTreeWidgetItem):
         return super().__lt__(other)
 
 
+class ReorderableTreeWidget(QTreeWidget):
+    """Queue tree with safe internal drag-and-drop reordering.
+
+    Batch folders may only move among top-level rows, and task rows may only
+    move inside their own batch. This keeps the task-to-folder relationship
+    (and therefore save paths and extraction groups) intact.
+    """
+
+    order_changed = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setDragEnabled(True)
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setDropIndicatorShown(True)
+
+    def dragMoveEvent(self, event):
+        selected = self.selectedItems()
+        target = self.itemAt(event.position().toPoint())
+        if not selected:
+            event.ignore()
+            return
+
+        dragging_batches = any(item.parent() is None for item in selected)
+        if dragging_batches:
+            # Moving a folder: stay at top level and never drop onto a row.
+            if (
+                any(item.parent() is not None for item in selected)
+                or (target is not None and target.parent() is not None)
+                or self.dropIndicatorPosition()
+                == QAbstractItemView.DropIndicatorPosition.OnItem
+            ):
+                event.ignore()
+                return
+        else:
+            # Moving tasks: stay inside the same batch folder.
+            parent = selected[0].parent()
+            if (
+                parent is None
+                or any(item.parent() is not parent for item in selected)
+                or target is None
+                or target.parent() is not parent
+                or self.dropIndicatorPosition()
+                == QAbstractItemView.DropIndicatorPosition.OnItem
+            ):
+                event.ignore()
+                return
+        super().dragMoveEvent(event)
+
+    def dropEvent(self, event):
+        super().dropEvent(event)
+        self.order_changed.emit()
+
+
 class ModernTaskDelegate(QStyledItemDelegate):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -564,7 +625,14 @@ def load_settings():
         "column_widths": {},
         "skip_delete_confirmation": False,
         "show_warning_dialog": True,
-        "last_update_check": 0.0
+        "last_update_check": 0.0,
+        "start_with_windows": False,
+        "close_to_tray": False,
+        "desktop_notifications": True,
+        "arrange_by": "Folder",
+        "arrange_reversed": False,
+        "window_geometry": "",
+        "size_unit": "MB",
     }
     settings_path = get_settings_path()
     if os.path.exists(settings_path):
@@ -588,6 +656,81 @@ def save_settings(settings):
         logging.error("Failed to save settings: %s", e)
 
 AVAILABLE_THEMES = ("Dark", "Light", "Navy", "Coffee", "Plum")
+
+APP_NAME = "PlatinumSpoon"
+APP_DISPLAY_NAME = f"{APP_NAME} {CURRENT_VERSION}"
+
+AUTO_SHUTDOWN_WORK_STATUSES = {
+    "Pending", "Starting...", "Solving CAPTCHA...",
+    "Waiting for you to solve CAPTCHA", "Downloading", "Pausing...",
+    "Extracting...",
+}
+
+
+def is_auto_shutdown_terminal(status):
+    """Return whether a queue item has no work left to perform."""
+    return (
+        status in {
+            "Completed", "Extracted", "Extract Cancelled", "Cancelled",
+            "Error", "CAPTCHA Timeout",
+        }
+        or status.startswith("Error")
+        or status.startswith("Extract Error")
+    )
+
+
+def auto_shutdown_command(platform_name=None):
+    """Build the platform command used after the queue finishes."""
+    platform_name = platform_name or sys.platform
+    if platform_name == "win32":
+        return [
+            "shutdown.exe", "/s", "/t", "60", "/c",
+            f"{APP_DISPLAY_NAME} finished the download queue.",
+        ]
+    if platform_name == "darwin":
+        return [
+            "osascript", "-e",
+            'tell application "System Events" to shut down',
+        ]
+    return ["shutdown", "-h", "+1"]
+
+
+def get_windows_startup_command():
+    """Return the per-user Windows startup command for this installation."""
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"'
+    return f'"{sys.executable}" "{os.path.abspath(__file__)}"'
+
+
+def set_start_with_windows(enabled):
+    """Add or remove the app from the current user's Windows Run key."""
+    if sys.platform != "win32":
+        return (not enabled), "Start with Windows is only available on Windows."
+    try:
+        import winreg
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_SET_VALUE,
+        )
+        try:
+            if enabled:
+                winreg.SetValueEx(
+                    key, APP_NAME, 0, winreg.REG_SZ,
+                    get_windows_startup_command(),
+                )
+            else:
+                for value_name in (APP_NAME, "SilverSpoon", "SilverSpoon Enhanced"):
+                    try:
+                        winreg.DeleteValue(key, value_name)
+                    except FileNotFoundError:
+                        pass
+        finally:
+            winreg.CloseKey(key)
+        return True, ""
+    except Exception as e:
+        return False, str(e)
 
 
 def apply_theme(app, theme_name):
@@ -693,167 +836,332 @@ def format_error_message(error, max_length=160):
     return f"{error_type}: {text}"
 
 
-class WarningDialog(QDialog):
-    def __init__(self, settings, parent=None):
+class WebpageLinkScraperThread(QThread):
+    """Fetch a web page in the background and pull out supported links."""
+
+    links_found = pyqtSignal(list)
+    scrape_failed = pyqtSignal(str)
+    _DOWNLOAD_EXTENSIONS = (
+        ".rar", ".zip", ".7z", ".001", ".iso", ".tar", ".gz", ".xz", ".zst",
+        ".bin", ".exe", ".msi", ".dmg", ".apk", ".pdf", ".mkv", ".mp4",
+        ".mp3", ".flac", ".torrent",
+    )
+
+    def __init__(self, target_url, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Welcome to PlatinumSpoon!")
-        self.setMinimumWidth(480)
-        self.settings = settings
-        
+        self.target_url = target_url
+
+    @classmethod
+    def _looks_like_download(cls, link):
+        try:
+            parsed = urllib.parse.urlparse(link)
+        except Exception:
+            return False
+        candidates = [urllib.parse.unquote(parsed.path).lower()]
+        if parsed.fragment:
+            candidates.append(urllib.parse.unquote(parsed.fragment).lower())
+        return any(c.endswith(cls._DOWNLOAD_EXTENSIONS) for c in candidates)
+
+    def run(self):
+        scraper = None
+        try:
+            scraper = curl_requests.Session(impersonate="chrome")
+            res = scraper.get(self.target_url, timeout=20)
+            if res.status_code != 200:
+                self.scrape_failed.emit(f"Server returned HTTP {res.status_code}")
+                return
+            page_links = linkfiles.extract_urls(res.text)
+            supported = [
+                link for link in page_links
+                if needs_resolution(link)
+                or needs_form_resolution(link)
+                or self._looks_like_download(link)
+            ]
+            self.links_found.emit(supported)
+        except Exception as e:
+            self.scrape_failed.emit(str(e))
+        finally:
+            if scraper is not None:
+                try:
+                    scraper.close()
+                except Exception:
+                    pass
+
+
+class ButtonlessInfoDialog(QDialog):
+    """Simple rich-text dialog with no OK/Cancel buttons (close with the X)."""
+
+    def __init__(self, title, html, parent=None, minimum_width=600):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumWidth(minimum_width)
         layout = QVBoxLayout(self)
-        
-        # Shortcuts Section
-        shortcuts_label = QLabel("<b>Keyboard Shortcuts:</b>")
-        layout.addWidget(shortcuts_label)
-        
-        shortcuts_text = (
-            "<ul>"
-            "<li><b>[S] or [Space]</b>: Start / Resume selected downloads</li>"
-            "<li><b>[P] or [Space]</b>: Pause selected downloads</li>"
-            "<li><b>[C]</b>: Cancel selected downloads</li>"
-            "<li><b>[R]</b>: Retry failed downloads</li>"
-            "<li><b>[F]</b>: Force Redownload selected tasks</li>"
-            "<li><b>[Delete] or [Backspace]</b>: Delete selected tasks</li>"
-            "</ul>"
-        )
-        shortcuts_display = QLabel(shortcuts_text)
-        shortcuts_display.setTextFormat(Qt.TextFormat.RichText)
-        layout.addWidget(shortcuts_display)
-        
-        # Tips Section
-        tips_label = QLabel("<b>Tips & Troubleshooting:</b>")
-        layout.addWidget(tips_label)
-        
-        tips_box = QLabel(
-            "• <b>Slow Speeds:</b> If your download speed is too slow, try changing your DNS (e.g., Cloudflare 1.1.1.1 or Google 8.8.8.8) or enabling a VPN.<br>"
-            "• <b>CAPTCHA:</b> Cloudflare checks are solved automatically in the background. If a browser window pops up asking you to verify you're human, complete it and the download will continue."
-        )
-        tips_box.setTextFormat(Qt.TextFormat.RichText)
-        tips_box.setWordWrap(True)
-        tips_box.setStyleSheet("padding: 8px 10px; border: 1px solid #388bfd; border-radius: 6px; background-color: rgba(56, 139, 253, 0.1); font-size: 12px; line-height: 1.4;")
-        layout.addWidget(tips_box)
-        
-        # Don't show again checkbox
-        self.dont_show_checkbox = QCheckBox("Don't show this again")
-        layout.addWidget(self.dont_show_checkbox)
-        
-        # OK Button
-        btn_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
-        btn_box.accepted.connect(self.accept)
+        layout.setContentsMargins(16, 14, 16, 14)
+        content = QTextBrowser()
+        content.setOpenExternalLinks(True)
+        content.setFrameShape(QFrame.Shape.NoFrame)
+        content.setHtml(html)
+        self.resize(minimum_width, 200)
+        layout.addWidget(content)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._fit_height)
+
+    def _fit_height(self):
+        """Size the dialog to the rendered text once the viewport width is known."""
+        content = self.findChild(QTextBrowser)
+        if content is None:
+            return
+        chrome = self.height() - content.viewport().height()
+        document_height = content.document().size().height()
+        wanted = int(max(160, min(600, document_height + chrome + 6)))
+        if abs(wanted - self.height()) > 2:
+            self.resize(self.width(), wanted)
+
+
+class ChangelogDialog(QDialog):
+    """In-app viewer for the bundled CHANGELOG.md."""
+
+    def __init__(self, base_dir, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Release Notes - {APP_NAME}")
+        self.resize(720, 560)
+        layout = QVBoxLayout(self)
+        changelog_path = os.path.join(base_dir, "CHANGELOG.md")
+        if os.path.exists(changelog_path):
+            try:
+                content = Path(changelog_path).read_text(encoding="utf-8")
+            except Exception as e:
+                content = f"Failed to load CHANGELOG.md:\n{e}"
+        else:
+            content = "CHANGELOG.md was not included in this build."
+        text_edit = QTextEdit()
+        text_edit.setReadOnly(True)
+        text_edit.setMarkdown(content)
+        layout.addWidget(text_edit)
+        btn_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        btn_box.rejected.connect(self.reject)
         layout.addWidget(btn_box)
 
+
+class WarningDialog(QDialog):
+    """Quick-start tutorial shown on first launch (Help → Tutorial)."""
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"{APP_NAME} Tutorial")
+        self.setMinimumWidth(560)
+        self.resize(640, 620)
+        self.settings = settings
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(10)
+
+        content = QTextEdit()
+        content.setReadOnly(True)
+        content.setHtml(
+            f"<h2 align='center'>Welcome to {APP_NAME}!</h2>"
+            "<p align='center'>Select downloads in the queue, then use the "
+            "toolbar or these shortcuts to manage them quickly.</p>"
+            "<h3>Keyboard Shortcuts</h3>"
+            "<table width='100%' cellspacing='4' cellpadding='3'>"
+            "<tr><td width='32%'><b>S / Space</b></td>"
+            "<td>Start or resume selected downloads</td></tr>"
+            "<tr><td><b>P / Space</b></td><td>Pause selected downloads</td></tr>"
+            "<tr><td><b>C</b></td><td>Cancel selected downloads</td></tr>"
+            "<tr><td><b>R</b></td><td>Retry failed downloads</td></tr>"
+            "<tr><td><b>F</b></td><td>Force-redownload selected tasks</td></tr>"
+            "<tr><td><b>Delete / Backspace</b></td>"
+            "<td>Delete selected tasks</td></tr>"
+            "</table>"
+            "<h3>Tips &amp; Troubleshooting</h3>"
+            "<p><b>Slow download speeds</b><br>Try a different DNS provider, "
+            "such as Cloudflare 1.1.1.1 or Google 8.8.8.8, or enable a VPN.</p>"
+            "<p><b>CAPTCHA prompts</b><br>If a browser window appears, complete "
+            "the CAPTCHA so the download can continue.</p>"
+            "<p><b>Queue and tray</b><br>Click a column heading to sort, click "
+            "it again to reverse, or drag rows to reorder them. Enable "
+            "&quot;Minimize to system tray when closing&quot; in Settings "
+            "&rarr; General to keep downloads running in the background.</p>"
+        )
+        layout.addWidget(content, 1)
+
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.HLine)
+        separator.setFrameShadow(QFrame.Shadow.Sunken)
+        layout.addWidget(separator)
+
+        self.dont_show_checkbox = QCheckBox("Don't show this again")
+        self.dont_show_checkbox.setToolTip(
+            "You can reopen this tutorial at any time from Help → Tutorial."
+        )
+        layout.addWidget(self.dont_show_checkbox)
+
+        close_hint = QLabel("Close this window with × when you are finished.")
+        close_hint.setAlignment(Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(close_hint)
+
+    def _sync_show_setting(self):
+        self.settings["show_warning_dialog"] = not self.dont_show_checkbox.isChecked()
+
     def accept(self):
-        if self.dont_show_checkbox.isChecked():
-            self.settings["show_warning_dialog"] = False
+        self._sync_show_setting()
         super().accept()
+
+    def reject(self):
+        self._sync_show_setting()
+        super().reject()
+
+    def closeEvent(self, event):
+        self._sync_show_setting()
+        super().closeEvent(event)
+
 
 class SettingsDialog(QDialog):
     def __init__(self, current_settings, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Settings")
-        self.setMinimumWidth(400)
-        
+        self.setMinimumWidth(480)
+
         self.current_settings = current_settings
-        
-        layout = QFormLayout(self)
-        
-        # Application Theme
+
+        layout = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        layout.addWidget(self.tabs)
+
+        general_tab = QWidget()
+        general_layout = QFormLayout(general_tab)
+        self.tabs.addTab(general_tab, "General")
+
+        downloads_tab = QWidget()
+        downloads_layout = QFormLayout(downloads_tab)
+        self.tabs.addTab(downloads_tab, "Downloads")
+
+        # General: lifecycle, notifications and interface options.
         self.theme_combo = QComboBox()
         self.theme_combo.addItems(list(AVAILABLE_THEMES))
-        current_theme = self.current_settings.get("theme", "Dark")
-        self.theme_combo.setCurrentText(current_theme)
-        layout.addRow("Application Theme:", self.theme_combo)
-        
-        # Save Directory
+        self.theme_combo.setCurrentText(self.current_settings.get("theme", "Dark"))
+        general_layout.addRow("Application Theme:", self.theme_combo)
+
+        self.start_with_windows_checkbox = QCheckBox()
+        self.start_with_windows_checkbox.setChecked(
+            bool(self.current_settings.get("start_with_windows", False))
+            if sys.platform == "win32" else False
+        )
+        self.start_with_windows_checkbox.setEnabled(sys.platform == "win32")
+        if sys.platform != "win32":
+            self.start_with_windows_checkbox.setToolTip(
+                "Start with Windows is only available on Windows.")
+        general_layout.addRow("Start with Windows:", self.start_with_windows_checkbox)
+
+        self.close_to_tray_checkbox = QCheckBox()
+        self.close_to_tray_checkbox.setChecked(
+            bool(self.current_settings.get("close_to_tray", False)))
+        general_layout.addRow(
+            "Minimize to system tray when closing:", self.close_to_tray_checkbox)
+
+        self.desktop_notifications_checkbox = QCheckBox()
+        self.desktop_notifications_checkbox.setChecked(
+            bool(self.current_settings.get("desktop_notifications", True)))
+        general_layout.addRow(
+            "Enable Desktop Notifications:", self.desktop_notifications_checkbox)
+
+        self.skip_delete_checkbox = QCheckBox()
+        self.skip_delete_checkbox.setChecked(
+            bool(self.current_settings.get("skip_delete_confirmation", False)))
+        general_layout.addRow("Skip delete confirmation:", self.skip_delete_checkbox)
+
+        # Downloads: paths, concurrency and host preferences.
         dir_layout = QHBoxLayout()
-        default_dir = self.current_settings.get("default_save_dir", os.path.join(os.path.expanduser("~"), "Downloads"))
+        default_dir = self.current_settings.get(
+            "default_save_dir", os.path.join(os.path.expanduser("~"), "Downloads"))
         self.dir_input = QLineEdit(default_dir)
         browse_btn = QPushButton("Browse...")
         browse_btn.clicked.connect(self.browse_dir)
         dir_layout.addWidget(self.dir_input)
         dir_layout.addWidget(browse_btn)
-        layout.addRow("Default Save Directory:", dir_layout)
-        
-        # Max Workers
+        downloads_layout.addRow("Default Save Directory:", dir_layout)
+
         self.workers_spinbox = QSpinBox()
         self.workers_spinbox.setRange(1, 10)
         self.workers_spinbox.setValue(self.current_settings.get("max_workers", 3))
-        layout.addRow("Max Concurrent Downloads:", self.workers_spinbox)
+        downloads_layout.addRow("Max Concurrent Downloads:", self.workers_spinbox)
 
-        # Connections per download (segmented direct downloads; 1 = off)
         self.connections_spinbox = QSpinBox()
         self.connections_spinbox.setRange(1, 16)
         self.connections_spinbox.setValue(self.current_settings.get("max_connections", 4))
         self.connections_spinbox.setToolTip(
             "Parallel connections per file for direct links (FileKeeper and other "
             "plain download links). 1 turns multi-connection downloads off.")
-        layout.addRow("Connections per Download:", self.connections_spinbox)
-        
-        # Bandwidth Limit
+        downloads_layout.addRow("Connections per Download:", self.connections_spinbox)
+
         self.bandwidth_spinbox = QSpinBox()
-        self.bandwidth_spinbox.setRange(0, 1000) # 0 means unlimited
+        self.bandwidth_spinbox.setRange(0, 1000)  # 0 means unlimited
         self.bandwidth_spinbox.setSuffix(" MB/s")
         self.bandwidth_spinbox.setSpecialValueText("Unlimited")
         self.bandwidth_spinbox.setValue(self.current_settings.get("bandwidth_limit", 0))
-        layout.addRow("Global Bandwidth Limit:", self.bandwidth_spinbox)
-        
-        # CAPTCHA Timeout
+        downloads_layout.addRow("Global Bandwidth Limit:", self.bandwidth_spinbox)
+
         self.captcha_spinbox = QSpinBox()
         self.captcha_spinbox.setRange(5, 120)
         self.captcha_spinbox.setSuffix(" seconds")
         self.captcha_spinbox.setValue(self.current_settings.get("captcha_timeout", 10))
-        layout.addRow("CAPTCHA Solve Timeout:", self.captcha_spinbox)
+        downloads_layout.addRow("CAPTCHA Solve Timeout:", self.captcha_spinbox)
 
-        # The CAPTCHA browser runs off-screen unless asked to show it
         self.show_solver_checkbox = QCheckBox()
-        self.show_solver_checkbox.setChecked(self.current_settings.get("show_solver_browser", False))
+        self.show_solver_checkbox.setChecked(
+            self.current_settings.get("show_solver_browser", False))
         self.show_solver_checkbox.setToolTip(
             "Show the browser window that solves Cloudflare checks for FuckingFast and "
             "DataNodes. Off: it runs off-screen. Applies the next time it starts.")
-        layout.addRow("Show the CAPTCHA browser window:", self.show_solver_checkbox)
-        
-        # Extract Option
+        downloads_layout.addRow("Show the CAPTCHA browser window:", self.show_solver_checkbox)
+
         self.extract_checkbox = QCheckBox()
-        self.extract_checkbox.setChecked(self.current_settings.get("extract_after_download", False))
-        layout.addRow("Extract after download by default:", self.extract_checkbox)
-        
-        # Auto-retry Errors Option
+        self.extract_checkbox.setChecked(
+            self.current_settings.get("extract_after_download", False))
+        downloads_layout.addRow(
+            "Extract after download by default:", self.extract_checkbox)
+
         self.auto_retry_checkbox = QCheckBox()
-        self.auto_retry_checkbox.setChecked(self.current_settings.get("auto_retry_errors", False))
-        layout.addRow("Automatically retry failed downloads (up to 3 times):", self.auto_retry_checkbox)
-        
-        # Skip Delete Confirmation Option
-        self.skip_delete_checkbox = QCheckBox()
-        self.skip_delete_checkbox.setChecked(self.current_settings.get("skip_delete_confirmation", False))
-        layout.addRow("Skip delete confirmation:", self.skip_delete_checkbox)
-        
-        # Buttons
-        button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-        self.reset_btn = button_box.addButton("Reset Defaults", QDialogButtonBox.ButtonRole.ResetRole)
+        self.auto_retry_checkbox.setChecked(
+            self.current_settings.get("auto_retry_errors", False))
+        downloads_layout.addRow(
+            "Automatically retry failed downloads (up to 3 times):",
+            self.auto_retry_checkbox)
+
+        button_box = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save
+            | QDialogButtonBox.StandardButton.Cancel)
+        self.reset_btn = button_box.addButton(
+            "Reset Defaults", QDialogButtonBox.ButtonRole.ResetRole)
         self.reset_btn.clicked.connect(self.reset_to_defaults)
         button_box.accepted.connect(self.accept)
         button_box.rejected.connect(self.reject)
-        layout.addRow(button_box)
+        layout.addWidget(button_box)
 
     def browse_dir(self):
-        folder = QFileDialog.getExistingDirectory(self, "Select Save Directory", self.dir_input.text())
+        folder = QFileDialog.getExistingDirectory(
+            self, "Select Save Directory", self.dir_input.text())
         if folder:
             self.dir_input.setText(os.path.abspath(folder))
 
     def reset_to_defaults(self):
         reply = QMessageBox.question(
-            self, 'Confirm Reset', 
-            "Are you sure you want to reset all settings to their default values? (Includes showing warnings and UI sizes)",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No
-        )
+            self, 'Confirm Reset',
+            "Are you sure you want to reset all settings to their default values? "
+            "(Includes showing warnings and UI sizes)",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
         if reply == QMessageBox.StandardButton.Yes:
             if sys.platform == "win32":
                 default_dir = os.path.join(os.path.expanduser("~"), "Downloads")
             else:
                 default_dir = os.path.abspath(".")
-            
-            self.dir_input.setText(default_dir)
+
             self.theme_combo.setCurrentText("Dark")
+            self.dir_input.setText(default_dir)
             self.workers_spinbox.setValue(3)
             self.connections_spinbox.setValue(4)
             self.bandwidth_spinbox.setValue(0)
@@ -862,7 +1170,10 @@ class SettingsDialog(QDialog):
             self.extract_checkbox.setChecked(False)
             self.auto_retry_checkbox.setChecked(False)
             self.skip_delete_checkbox.setChecked(False)
-            
+            self.start_with_windows_checkbox.setChecked(False)
+            self.close_to_tray_checkbox.setChecked(False)
+            self.desktop_notifications_checkbox.setChecked(True)
+
             # Reset background invisible settings as well
             self.current_settings["column_widths"] = {}
             self.current_settings["show_warning_dialog"] = True
@@ -879,6 +1190,14 @@ class SettingsDialog(QDialog):
             "extract_after_download": self.extract_checkbox.isChecked(),
             "auto_retry_errors": self.auto_retry_checkbox.isChecked(),
             "skip_delete_confirmation": self.skip_delete_checkbox.isChecked(),
+            "start_with_windows": (
+                self.start_with_windows_checkbox.isChecked()
+                if sys.platform == "win32" else False
+            ),
+            "close_to_tray": self.close_to_tray_checkbox.isChecked(),
+            "desktop_notifications": self.desktop_notifications_checkbox.isChecked(),
+            "arrange_by": self.current_settings.get("arrange_by", "Folder"),
+            "arrange_reversed": self.current_settings.get("arrange_reversed", False),
             "column_widths": self.current_settings.get("column_widths", {}),
             "show_warning_dialog": self.current_settings.get("show_warning_dialog", True),
             "last_update_check": self.current_settings.get("last_update_check", 0.0)
@@ -1192,10 +1511,13 @@ class MainWindow(QMainWindow):
     _offpeak_open_ready = pyqtSignal(object)
     # Emitted from the file-reading thread: ([(package, [urls])], [error text]).
     _links_loaded = pyqtSignal(object, object)
+    # Emitted when a download result should raise a desktop notification:
+    # (title, message, is_error). Delivered on the GUI thread.
+    _desktop_notification_requested = pyqtSignal(str, str, bool)
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"PlatinumSpoon {CURRENT_VERSION}")
+        self.setWindowTitle(APP_DISPLAY_NAME)
         self.resize(1000, 650)
         
         if hasattr(sys, '_MEIPASS'):
@@ -1217,14 +1539,26 @@ class MainWindow(QMainWindow):
         self.dl_session = curl_requests.Session(impersonate="chrome")
         self.is_all_selected = False
         self.extracted_folders = set()
+        self._force_exit = False
+        self._tray_notice_shown = False
+        self._auto_shutdown_armed = False
+        self._auto_shutdown_triggered = False
+        self._auto_shutdown_pending_uids = set()
+        self._notified_task_status = {}
+        self._notification_lock = threading.Lock()
+        self._desktop_notification_requested.connect(self._show_desktop_notification)
         
         self.setup_ui()
+        self.restore_saved_window_geometry()
+        self.setup_tray_icon()
         self.load_tasks_from_history()
+        self._notified_task_status = {t.uid: t.status for t in self.tasks}
+        self.arrange_queue()
         
         if self.settings.get("show_warning_dialog", True):
             QTimer.singleShot(100, self.show_warning_dialog)
 
-        if sys.platform == "win32" and hasattr(sys, 'frozen'):
+        if hasattr(sys, 'frozen'):
             self.update_checker = UpdateCheckerThread(CURRENT_VERSION, GITHUB_REPO, get_settings_path())
             self.update_checker.update_available.connect(self.prompt_update)
             self.update_checker.check_finished.connect(self.update_last_check_time)
@@ -1260,6 +1594,25 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(1200, self._check_pending_update)
 
     def closeEvent(self, event):
+        self.remember_window_geometry()
+        if (
+            not self._force_exit
+            and self.settings.get("close_to_tray", False)
+            and QSystemTrayIcon.isSystemTrayAvailable()
+        ):
+            event.ignore()
+            self.hide()
+            self.tray_icon.show()
+            if not self._tray_notice_shown:
+                self.tray_icon.showMessage(
+                    f"{APP_NAME} is still running",
+                    "Downloads will continue in the system tray.",
+                    QSystemTrayIcon.MessageIcon.Information,
+                    3000,
+                )
+                self._tray_notice_shown = True
+            return
+
         save_history(self.tasks)
         col_widths = {}
         for i in range(self.tree.columnCount()):
@@ -1270,11 +1623,121 @@ class MainWindow(QMainWindow):
         self.turnstile_solver.stop()
         event.accept()
 
+    def remember_window_geometry(self):
+        encoded = bytes(self.saveGeometry().toBase64()).decode("ascii")
+        self.settings["window_geometry"] = encoded
+        save_settings(self.settings)
+
+    def restore_saved_window_geometry(self):
+        encoded = self.settings.get("window_geometry", "")
+        if not encoded:
+            return
+        try:
+            self.restoreGeometry(QByteArray.fromBase64(encoded.encode("ascii")))
+        except (TypeError, ValueError):
+            logging.warning("Ignored invalid saved window geometry.")
+
+    def setup_tray_icon(self):
+        self.tray_icon = QSystemTrayIcon(self.windowIcon(), self)
+        tray_menu = QMenu(self)
+        show_action = tray_menu.addAction(f"Show {APP_NAME}")
+        show_action.triggered.connect(self.restore_from_tray)
+        tray_menu.addSeparator()
+        exit_action = tray_menu.addAction("Exit")
+        exit_action.triggered.connect(self.exit_application)
+        self.tray_icon.setContextMenu(tray_menu)
+        self.tray_icon.setToolTip(APP_DISPLAY_NAME)
+        self.tray_icon.activated.connect(self.handle_tray_activation)
+        if (
+            self.settings.get("close_to_tray", False)
+            and QSystemTrayIcon.isSystemTrayAvailable()
+        ):
+            self.tray_icon.show()
+
+    def restore_from_tray(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def handle_tray_activation(self, reason):
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self.restore_from_tray()
+
+    def _show_desktop_notification(self, title, message, is_error):
+        if not self.settings.get("desktop_notifications", True):
+            return
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            self._show_linux_notification(title, message, is_error)
+            return
+
+        keep_tray_visible = self.settings.get("close_to_tray", False)
+        self.tray_icon.show()
+        icon = (
+            QSystemTrayIcon.MessageIcon.Critical
+            if is_error
+            else QSystemTrayIcon.MessageIcon.Information
+        )
+        self.tray_icon.showMessage(title, message, icon, 5000)
+        if not keep_tray_visible:
+            QTimer.singleShot(6000, self._hide_notification_only_tray_icon)
+
+    def _show_linux_notification(self, title, message, is_error):
+        """Fallback for Linux desktops that do not expose a system tray."""
+        if not sys.platform.startswith("linux"):
+            return
+        notify_send = shutil.which("notify-send")
+        if not notify_send:
+            return
+        cmd = [notify_send, "--app-name", APP_NAME]
+        if is_error:
+            cmd.append("--urgency=critical")
+        cmd.extend([title, message])
+        try:
+            subprocess.Popen(cmd, close_fds=True)
+        except Exception:
+            logging.debug("Desktop notification fallback failed", exc_info=True)
+
+    def _hide_notification_only_tray_icon(self):
+        if not self.settings.get("close_to_tray", False) and self.isVisible():
+            self.tray_icon.hide()
+
+    def _notify_download_result(self, task):
+        if not self.settings.get("desktop_notifications", True):
+            return
+        if task.status == "Completed":
+            self._desktop_notification_requested.emit(
+                "Download Completed",
+                f"{task.filename} finished downloading.",
+                False,
+            )
+        elif (
+            task.status == "CAPTCHA Timeout"
+            or task.status.startswith("Error")
+            or task.status.startswith("Extract Error")
+        ):
+            details = task.error_message or "The download could not be completed."
+            self._desktop_notification_requested.emit(
+                "Download Failed",
+                f"{task.filename}\n{details}",
+                True,
+            )
+
+    def exit_application(self):
+        self._force_exit = True
+        self.tray_icon.hide()
+        self.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
     def setup_ui(self):
         menu_bar = self.menuBar()
 
         file_menu = menu_bar.addMenu("&File")
-        
+
         import_action = QAction("&Import Links from File...", self)
         import_action.triggered.connect(self.import_links_from_file)
         file_menu.addAction(import_action)
@@ -1282,23 +1745,19 @@ class MainWindow(QMainWindow):
         import_dlc_action = QAction("Import &DLC Container...", self)
         import_dlc_action.triggered.connect(self.import_dlc_from_file)
         file_menu.addAction(import_dlc_action)
-        
-        settings_action = QAction("&Settings", self)
-        settings_action.triggered.connect(self.open_settings_dialog)
-        file_menu.addAction(settings_action)
 
-        schedule_action = QAction("&Download Scheduler...", self)
-        schedule_action.triggered.connect(self.open_queue_scheduler)
-        file_menu.addAction(schedule_action)
+        scan_page_action = QAction("Import Links from &Web Page...", self)
+        scan_page_action.triggered.connect(self.scan_web_page)
+        file_menu.addAction(scan_page_action)
 
         file_menu.addSeparator()
 
         exit_action = QAction("&Exit", self)
-        exit_action.triggered.connect(self.close)
+        exit_action.triggered.connect(self.exit_application)
         file_menu.addAction(exit_action)
 
         view_menu = menu_bar.addMenu("&View")
-        
+
         self.theme_menu = view_menu.addMenu("&Themes")
         self.theme_action_group = QActionGroup(self)
         self.theme_action_group.setExclusive(True)
@@ -1317,40 +1776,72 @@ class MainWindow(QMainWindow):
             current_theme, self.theme_actions["Dark"]
         ).setChecked(True)
 
+        self.arrange_menu = view_menu.addMenu("&Arrange by")
+        self.arrange_action_group = QActionGroup(self)
+        self.arrange_action_group.setExclusive(True)
+        self.arrange_actions = {}
+        for arrange_mode in (
+            "File Name", "Folder", "Status", "Progress", "Speed", "ETA",
+            "Size", "Added",
+        ):
+            action = QAction(arrange_mode, self, checkable=True)
+            action.triggered.connect(
+                lambda checked, name=arrange_mode: self.set_arrange_mode(name)
+            )
+            self.arrange_action_group.addAction(action)
+            self.arrange_menu.addAction(action)
+            self.arrange_actions[arrange_mode] = action
+
+        current_arrange = self.settings.get("arrange_by", "Folder")
+        if current_arrange in self.arrange_actions:
+            self.arrange_actions[current_arrange].setChecked(True)
+
+        tools_menu = menu_bar.addMenu("&Tools")
+
+        settings_action = QAction("&Settings", self)
+        settings_action.triggered.connect(self.open_settings_dialog)
+        tools_menu.addAction(settings_action)
+
+        schedule_action = QAction("&Download Scheduler...", self)
+        schedule_action.triggered.connect(self.open_queue_scheduler)
+        tools_menu.addAction(schedule_action)
+
         help_menu = menu_bar.addMenu("&Help")
-        
-        github_action = QAction("&GitHub Repository", self)
-        github_action.triggered.connect(self.open_github_link)
-        help_menu.addAction(github_action)
-        
-        contact_action = QAction("&Contact Us", self)
-        contact_action.triggered.connect(self.open_contact_link)
-        help_menu.addAction(contact_action)
-        
+
+        tutorial_action = QAction("&Tutorial", self)
+        tutorial_action.triggered.connect(self.show_warning_dialog_manual)
+        help_menu.addAction(tutorial_action)
+
         contributing_action = QAction("C&ontributing Guide", self)
         contributing_action.triggered.connect(self.show_contributing_dialog)
         help_menu.addAction(contributing_action)
-        
+
         help_menu.addSeparator()
-        
-        welcome_action = QAction("&Welcome", self)
-        welcome_action.triggered.connect(self.show_warning_dialog_manual)
-        help_menu.addAction(welcome_action)
-        
+
+        github_action = QAction("&GitHub Repository", self)
+        github_action.triggered.connect(self.open_github_link)
+        help_menu.addAction(github_action)
+
+        contact_action = QAction("&Contact Us", self)
+        contact_action.triggered.connect(self.open_contact_link)
+        help_menu.addAction(contact_action)
+
+        help_menu.addSeparator()
+
         check_update_action = QAction("Check for &Updates...", self)
         check_update_action.triggered.connect(self.manual_update_check)
         help_menu.addAction(check_update_action)
 
+        changelog_action = QAction("Release &Notes / Changelog", self)
+        changelog_action.triggered.connect(self.show_changelog_dialog)
+        help_menu.addAction(changelog_action)
+
         about_menu = menu_bar.addMenu("&About")
-        
+
         about_action = QAction("&About PlatinumSpoon", self)
         about_action.triggered.connect(self.show_about_dialog)
         about_menu.addAction(about_action)
-        
-        donate_action = QAction("&Donate", self)
-        donate_action.triggered.connect(self.open_donate_link)
-        about_menu.addAction(donate_action)
-        
+
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
         main_layout = QVBoxLayout(central_widget)
@@ -1372,6 +1863,12 @@ class MainWindow(QMainWindow):
         left_title.setObjectName("sectionTitle")
         left_header.addWidget(left_title)
         left_header.addStretch()
+
+        self.scan_webpage_btn = QPushButton("Scan Web Page")
+        self.scan_webpage_btn.setToolTip(
+            "Fetch a web page and extract supported download links from it.")
+        self.scan_webpage_btn.clicked.connect(self.scan_web_page)
+        left_header.addWidget(self.scan_webpage_btn)
 
         paste_btn = QPushButton("Paste Clipboard")
         paste_btn.clicked.connect(self.paste_from_clipboard)
@@ -1479,30 +1976,34 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(top_grid, stretch=0)
 
         # 2. MAIN QUEUE TREE
-        self.tree = QTreeWidget()
+        self.tree = ReorderableTreeWidget()
         self.tree.setColumnCount(8)
-        self.tree.setHeaderLabels(["Filename / Folder", "Sel", "Status", "Progress", "Speed", "ETA", "Size", "Added"])
+        self.tree.setSortingEnabled(False)
+        self.tree.setHeaderLabels([
+            "Filename / Folder", "Sel", "Status", "Progress", "Speed",
+            "ETA", "Size", "Added",
+        ])
         self.size_unit = self.settings.get("size_unit", "MB")
         if self.size_unit not in SIZE_UNIT_CHOICES:
             self.size_unit = "MB"
-        self._added_sort_order = Qt.SortOrder.DescendingOrder
         self.tree.header().setSectionsClickable(True)
-        self.tree.header().sectionClicked.connect(self.on_header_clicked)
+        self.tree.header().sectionClicked.connect(self.handle_header_arrange)
         self.tree.header().setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.header().customContextMenuRequested.connect(self.show_header_menu)
-        self.tree.header().setToolTip("Right-click for Size units. Click \"Added\" to sort by date added.")
+        self.tree.header().setToolTip(
+            "Click a heading to sort; click it again to reverse. Click Sel "
+            "to restore the original queue order. Right-click for Size units.")
 
         self.tree.setItemDelegate(ProgressBarDelegate(self.tree))
-        
-        self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        self.tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+
+        # Let the filename column absorb spare window width. Keeping the last
+        # section unstretched stops Size from ballooning when the window grows.
+        self.tree.header().setStretchLastSection(False)
+        self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in range(1, 8):
+            self.tree.header().setSectionResizeMode(
+                col, QHeaderView.ResizeMode.Interactive)
         self.tree.setColumnWidth(1, 38)
-        self.tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        self.tree.header().setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        self.tree.header().setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
-        self.tree.header().setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
-        self.tree.header().setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
-        self.tree.header().setSectionResizeMode(7, QHeaderView.ResizeMode.Interactive)
         self.tree.setColumnWidth(7, 130)
 
         saved_widths = self.settings.get("column_widths", {})
@@ -1510,28 +2011,32 @@ class MainWindow(QMainWindow):
             for i in range(self.tree.columnCount()):
                 width = saved_widths.get(str(i))
                 if width:
-                    self.tree.setColumnWidth(i, width)
+                    # Older defaults persisted an oversized Size column.
+                    self.tree.setColumnWidth(i, min(width, 160) if i == 6 else width)
         else:
-            self.tree.setColumnWidth(0, 320)
             self.tree.setColumnWidth(2, 110)
             self.tree.setColumnWidth(3, 110)
             self.tree.setColumnWidth(4, 90)
             self.tree.setColumnWidth(5, 80)
-            self.tree.setColumnWidth(6, 120)
+            self.tree.setColumnWidth(6, 140)
+            self.tree.setColumnWidth(7, 130)
 
         self.tree.header().moveSection(1, 0)
-        
+        self.update_arrange_indicator()
+
         self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.tree.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.show_tree_context_menu)
-        
+
         self.tree.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.tree.installEventFilter(self)
-        
+        self.tree.viewport().installEventFilter(self)
+
         self.tree.itemClicked.connect(self.handle_item_clicked)
         self.tree.itemSelectionChanged.connect(self.handle_item_selection_changed)
+        self.tree.order_changed.connect(self._on_tree_order_changed)
         main_layout.addWidget(self.tree, stretch=1)
 
         # 3. ACTION CONTROLS BAR
@@ -1584,6 +2089,13 @@ class MainWindow(QMainWindow):
         self.extract_checkbox = QCheckBox("Auto-Extract")
         self.extract_checkbox.setChecked(self.settings.get("extract_after_download", False))
         action_layout.addWidget(self.extract_checkbox)
+
+        self.auto_shutdown_checkbox = QCheckBox("Auto Shutdown")
+        self.auto_shutdown_checkbox.setToolTip(
+            "Shut down the computer once every download in the queue finishes.")
+        self.auto_shutdown_checkbox.toggled.connect(
+            self.handle_auto_shutdown_toggle)
+        action_layout.addWidget(self.auto_shutdown_checkbox)
         
         clear_btn = QPushButton("Clear Done")
         clear_btn.clicked.connect(self.clear_finished)
@@ -1600,6 +2112,18 @@ class MainWindow(QMainWindow):
             super().keyPressEvent(event)
 
     def eventFilter(self, source, event):
+        if (
+            hasattr(self, "tree")
+            and source is self.tree.viewport()
+            and event.type() == QEvent.Type.MouseButtonPress
+            and event.button() == Qt.MouseButton.LeftButton
+            and self.tree.itemAt(event.position().toPoint()) is None
+        ):
+            # Empty-space clicks clear row highlights but never checkboxes or
+            # the downloads they represent.
+            self.tree.clearSelection()
+            self.tree.setCurrentItem(None)
+            return True
         if source == self.text_links and event.type() == QEvent.Type.KeyPress:
             if event.matches(QKeySequence.StandardKey.Paste):
                 self.paste_from_clipboard()
@@ -1671,13 +2195,293 @@ class MainWindow(QMainWindow):
         menu.addAction("Delete", self.delete_selected)
         menu.exec(self.tree.viewport().mapToGlobal(position))
 
-    def on_header_clicked(self, section):
-        if section != ADDED_COL:
+    def _clear_arrange_actions(self):
+        if hasattr(self, "arrange_action_group"):
+            self.arrange_action_group.setExclusive(False)
+            for action in self.arrange_actions.values():
+                action.setChecked(False)
+            self.arrange_action_group.setExclusive(True)
+
+    def set_arrange_mode(self, mode, reversed_order=False):
+        self.settings["arrange_by"] = mode
+        self.settings["arrange_reversed"] = bool(reversed_order)
+        save_settings(self.settings)
+        if mode in getattr(self, "arrange_actions", {}):
+            self.arrange_actions[mode].setChecked(True)
+        else:
+            self._clear_arrange_actions()
+        self.update_arrange_indicator()
+        self.arrange_queue()
+
+    def handle_header_arrange(self, logical_index):
+        if logical_index == 1:
+            # The blank selection-column heading restores the original
+            # insertion order instead of sorting on the checkbox column.
+            self.disable_arrangement()
             return
-        self._added_sort_order = (Qt.SortOrder.AscendingOrder
-                                  if self._added_sort_order == Qt.SortOrder.DescendingOrder
-                                  else Qt.SortOrder.DescendingOrder)
-        self.tree.sortItems(ADDED_COL, self._added_sort_order)
+
+        current_mode = self.settings.get("arrange_by", "Folder")
+        mode = {
+            0: current_mode if current_mode in ("File Name", "Folder") else "File Name",
+            2: "Status",
+            3: "Progress",
+            4: "Speed",
+            5: "ETA",
+            6: "Size",
+            7: "Added",
+        }.get(logical_index)
+        if mode:
+            reversed_order = (
+                not self.settings.get("arrange_reversed", False)
+                if current_mode == mode
+                else False
+            )
+            self.set_arrange_mode(mode, reversed_order)
+
+    def disable_arrangement(self):
+        self.settings["arrange_by"] = "None"
+        self.settings["arrange_reversed"] = False
+        save_settings(self.settings)
+        self._clear_arrange_actions()
+        self.update_arrange_indicator()
+        self.arrange_queue()
+
+    def update_arrange_indicator(self):
+        if not hasattr(self, "tree"):
+            return
+        mode = self.settings.get("arrange_by", "Folder")
+        if mode == "None":
+            self.tree.header().setSortIndicatorShown(False)
+            return
+        self.tree.header().setSortIndicatorShown(True)
+        logical_index = {
+            "File Name": 0,
+            "Folder": 0,
+            "Status": 2,
+            "Progress": 3,
+            "Speed": 4,
+            "ETA": 5,
+            "Size": 6,
+            "Added": 7,
+        }.get(mode, 0)
+        descending_modes = {"Progress", "Speed", "Size", "Added"}
+        is_descending = mode in descending_modes
+        if self.settings.get("arrange_reversed", False):
+            is_descending = not is_descending
+        order = (
+            Qt.SortOrder.DescendingOrder
+            if is_descending
+            else Qt.SortOrder.AscendingOrder
+        )
+        self.tree.header().setSortIndicator(logical_index, order)
+
+    @staticmethod
+    def _status_sort_key(status):
+        status_order = {
+            "Downloading": 0,
+            "Active": 0,
+            "Extracting...": 0,
+            "Starting...": 1,
+            "Solving CAPTCHA...": 2,
+            "Waiting for you to solve CAPTCHA": 2,
+            "Pending": 3,
+            "Queued": 4,
+            "Pausing...": 5,
+            "Paused": 6,
+            "Contains Errors": 7,
+            "Error": 7,
+            "CAPTCHA Timeout": 8,
+            "Completed": 9,
+            "Extracted": 10,
+            "Cancelled": 11,
+            "Extract Cancelled": 11,
+        }
+        if status.startswith("Extract Error") or status.startswith("Error"):
+            return (7, status.casefold())
+        return (status_order.get(status, 12), status.casefold())
+
+    def _task_arrange_key(self, task, mode):
+        name_key = (task.filename or "").casefold()
+        if mode == "File Name":
+            return (name_key,)
+        if mode == "Folder":
+            return ((task.folder_name or "").casefold(), name_key)
+        if mode == "Status":
+            return (*self._status_sort_key(task.status), name_key)
+        if mode == "Progress":
+            return (-float(task.progress), name_key)
+        if mode == "Speed":
+            return (-float(task.speed), name_key)
+        if mode == "ETA":
+            if task.speed > 0 and task.total_bytes > task.downloaded_bytes:
+                eta = (task.total_bytes - task.downloaded_bytes) / (
+                    task.speed * 1024 * 1024
+                )
+            else:
+                eta = float("inf")
+            return (eta, name_key)
+        if mode == "Size":
+            return (-int(task.total_bytes), name_key)
+        if mode == "Added":
+            return (-float(getattr(task, "added_at", 0) or 0), name_key)
+        return (name_key,)
+
+    def _folder_arrange_key(self, folder_item, mode, item_to_task):
+        folder_tasks = [
+            item_to_task[id(folder_item.child(i))]
+            for i in range(folder_item.childCount())
+            if id(folder_item.child(i)) in item_to_task
+        ]
+        folder_name = folder_item.text(0).casefold()
+        if mode == "Folder" or not folder_tasks:
+            return (folder_name,)
+        if mode == "File Name":
+            return (min(task.filename.casefold() for task in folder_tasks), folder_name)
+        if mode == "Status":
+            return (*self._status_sort_key(folder_item.text(2)), folder_name)
+        if mode == "Progress":
+            known_size = sum(task.total_bytes for task in folder_tasks)
+            if known_size:
+                progress = sum(task.downloaded_bytes for task in folder_tasks) / known_size
+            else:
+                progress = sum(task.progress for task in folder_tasks) / len(folder_tasks) / 100
+            return (-progress, folder_name)
+        if mode == "Speed":
+            return (-sum(task.speed for task in folder_tasks), folder_name)
+        if mode == "ETA":
+            speed = sum(task.speed for task in folder_tasks)
+            remaining = sum(
+                max(0, task.total_bytes - task.downloaded_bytes)
+                for task in folder_tasks if task.total_bytes > 0
+            )
+            eta = remaining / (speed * 1024 * 1024) if speed > 0 and remaining else float("inf")
+            return (eta, folder_name)
+        if mode == "Size":
+            return (-sum(task.total_bytes for task in folder_tasks), folder_name)
+        if mode == "Added":
+            return (
+                -max(float(getattr(task, "added_at", 0) or 0) for task in folder_tasks),
+                folder_name,
+            )
+        return (folder_name,)
+
+    def arrange_queue(self):
+        """Reorder folders and their children while preserving queue grouping."""
+        if not hasattr(self, "tree"):
+            return
+        if self.tree.state() == QAbstractItemView.State.DraggingState:
+            # A timer tick must not reshape the tree mid-drag.
+            return
+        mode = self.settings.get("arrange_by", "Folder")
+        reversed_order = self.settings.get("arrange_reversed", False)
+        item_to_task = {
+            id(task.tree_item): task for task in self.tasks if task.tree_item
+        }
+        insertion_order = {
+            id(task.tree_item): index
+            for index, task in enumerate(self.tasks) if task.tree_item
+        }
+        selected_ids = {id(item) for item in self.tree.selectedItems()}
+        current_item = self.tree.currentItem()
+        current_id = id(current_item) if current_item is not None else None
+        self.tree.blockSignals(True)
+        self.tree.setUpdatesEnabled(False)
+        try:
+            folders = [
+                self.tree.topLevelItem(i)
+                for i in range(self.tree.topLevelItemCount())
+            ]
+            for folder in folders:
+                children = [folder.child(i) for i in range(folder.childCount())]
+                if mode == "None":
+                    ordered_children = sorted(
+                        children, key=lambda item: insertion_order.get(id(item), len(self.tasks))
+                    )
+                elif all(id(child) in item_to_task for child in children):
+                    ordered_children = sorted(
+                        children,
+                        key=lambda item: self._task_arrange_key(
+                            item_to_task[id(item)], mode
+                        ),
+                        reverse=reversed_order,
+                    )
+                else:
+                    ordered_children = children
+                if children != ordered_children:
+                    detached = [folder.takeChild(0) for _ in range(folder.childCount())]
+                    del detached
+                    folder.addChildren(ordered_children)
+
+            if mode == "None":
+                ordered_folders = sorted(
+                    folders,
+                    key=lambda folder: min(
+                        (
+                            insertion_order.get(id(folder.child(i)), len(self.tasks))
+                            for i in range(folder.childCount())
+                        ),
+                        default=len(self.tasks),
+                    ),
+                )
+            else:
+                ordered_folders = sorted(
+                    folders,
+                    key=lambda item: self._folder_arrange_key(
+                        item, mode, item_to_task
+                    ),
+                    reverse=reversed_order,
+                )
+            if folders != ordered_folders:
+                detached = [
+                    self.tree.takeTopLevelItem(0)
+                    for _ in range(self.tree.topLevelItemCount())
+                ]
+                del detached
+                self.tree.addTopLevelItems(ordered_folders)
+        finally:
+            # Re-select the same rows after a reorder so sorting does not throw
+            # away the user's highlight.
+            folders_after = [
+                self.tree.topLevelItem(i)
+                for i in range(self.tree.topLevelItemCount())
+            ]
+            for folder in folders_after:
+                entries = [folder] + [folder.child(i) for i in range(folder.childCount())]
+                for item in entries:
+                    if id(item) in selected_ids:
+                        item.setSelected(True)
+                    if id(item) == current_id:
+                        self.tree.setCurrentItem(item)
+            self.tree.setUpdatesEnabled(True)
+            self.tree.blockSignals(False)
+
+    def _sync_tasks_order_from_tree(self):
+        task_by_item = {
+            id(task.tree_item): task for task in self.tasks if task.tree_item
+        }
+        ordered = []
+        for i in range(self.tree.topLevelItemCount()):
+            folder = self.tree.topLevelItem(i)
+            for j in range(folder.childCount()):
+                task = task_by_item.get(id(folder.child(j)))
+                if task is not None:
+                    ordered.append(task)
+        placed = {id(task) for task in ordered}
+        ordered.extend(task for task in self.tasks if id(task) not in placed)
+        self.tasks = ordered
+
+    def _on_tree_order_changed(self):
+        self._sync_tasks_order_from_tree()
+        # A manual drag establishes the order the user wants; leave auto-sort
+        # so the next status tick cannot undo it.
+        if self.settings.get("arrange_by", "Folder") != "None":
+            self.settings["arrange_by"] = "None"
+            self.settings["arrange_reversed"] = False
+            save_settings(self.settings)
+            self._clear_arrange_actions()
+            self.update_arrange_indicator()
+        self.arrange_queue()
+        self.trigger_history_save()
 
     def show_header_menu(self, position):
         header = self.tree.header()
@@ -1974,49 +2778,55 @@ class MainWindow(QMainWindow):
 
     def open_github_link(self):
         QDesktopServices.openUrl(QUrl("https://github.com/NasirA1991/PlatinumSpoon"))
-        
+
     def open_contact_link(self):
         QDesktopServices.openUrl(QUrl("https://github.com/NasirA1991/PlatinumSpoon/issues"))
-        
-    def open_donate_link(self):
-        QDesktopServices.openUrl(QUrl("https://ko-fi.com/billysm23"))
 
     def show_contributing_dialog(self):
-        QMessageBox.information(self, "Contributing Guide",
-            "<h3>Contributing to PlatinumSpoon</h3>"
-            "<p>We welcome contributions! Please see the <b>CONTRIBUTING.md</b> file in the repository for full details.</p>"
-            "<p><b>Quick Rules:</b></p>"
+        html = (
+            f"<h3>Contributing to {APP_NAME}</h3>"
+            "<p>Contributions are welcome. The full guide is in the "
+            "<a href='https://github.com/NasirA1991/PlatinumSpoon/blob/main/CONTRIBUTING.md'>"
+            "CONTRIBUTING.md</a> file.</p>"
+            "<p><b>Quick rules:</b></p>"
             "<ul>"
             "<li>Branch off <code>main</code> and open a pull request.</li>"
-            "<li>Carefully test your changes before submitting a PR.</li>"
-            "<li>Report bugs via the GitHub Issues tab.</li>"
+            "<li>Carefully test your changes before submitting.</li>"
+            "<li>Report bugs via the "
+            "<a href='https://github.com/NasirA1991/PlatinumSpoon/issues'>GitHub Issues</a> tab.</li>"
             "</ul>"
         )
+        ButtonlessInfoDialog("Contributing Guide", html, self).exec()
 
     def show_about_dialog(self):
-        QMessageBox.about(self, "About PlatinumSpoon",
-            f"<h3>PlatinumSpoon {CURRENT_VERSION}</h3>"
+        html = (
+            f"<h3>{APP_DISPLAY_NAME}</h3>"
             "<p>A fast bulk downloader for supported file hosts and direct links.</p>"
-            "<p>PlatinumSpoon is a community-maintained fork of "
-            "<a href='https://github.com/billysams21/SilverSpoon'>SilverSpoon</a> "
-            "by billysams21.</p>"
-            "<p>Licensed under the GNU GPLv3.</p>"
-            "<hr>"
-            "<h4>Changelog (v1.7.0 - Short):</h4>"
+            "<p>Community-maintained and licensed under the GNU GPLv3.</p>"
+            "<h4>What's new in this release</h4>"
             "<ul>"
-            "<li><b>New:</b> Linux packages (AppImage, Flatpak, tarball), AUR package, "
-            "Windows portable build and macOS DMG, all built by GitHub Actions.</li>"
-            "<li><b>New:</b> DLC container and link-file import (drag &amp; drop), "
-            "size unit selector, Added column, resizable Live Status card.</li>"
-            "<li><b>New:</b> FuckingFast click-based solving with retryable browser "
-            "starts and Linux Brave/Chromium detection.</li>"
-            "<li><b>Fix:</b> Resume offsets and final file sizes are verified, so "
-            "truncated or duplicate-appended downloads are no longer marked Completed.</li>"
-            "<li><b>Fix:</b> Newer nodriver RemoteObject results are handled.</li>"
+            "<li>Additional themes, close-to-tray, desktop notifications, "
+            "Start with Windows and optional auto-shutdown.</li>"
+            "<li>Reversible column sorting, drag-and-drop queue reordering and "
+            "safer row selection.</li>"
+            "<li>Web page link scanner, DLC import, size units and an in-app "
+            "changelog viewer.</li>"
+            "<li>More reliable browser solving, verified resume sizes and "
+            "broader browser detection.</li>"
+            "<li>Ready-to-run Windows and Linux packages.</li>"
             "</ul>"
-            "<hr>"
-            "<p><i>See CHANGELOG.md for full details.</i></p>"
+            "<p>"
+            "<a href='https://github.com/NasirA1991/PlatinumSpoon'>GitHub repository</a>"
+            " &nbsp;&middot;&nbsp; "
+            "<a href='https://github.com/NasirA1991/PlatinumSpoon/issues'>Report an issue</a>"
+            " &nbsp;&middot;&nbsp; "
+            "<a href='https://github.com/NasirA1991/PlatinumSpoon/blob/main/CHANGELOG.md'>Full changelog</a>"
+            "</p>"
         )
+        ButtonlessInfoDialog(f"About {APP_NAME}", html, self).exec()
+
+    def show_changelog_dialog(self):
+        ChangelogDialog(self.base_dir, self).exec()
 
     def show_warning_dialog(self):
         dialog = WarningDialog(self.settings, self)
@@ -2043,6 +2853,16 @@ class MainWindow(QMainWindow):
         self.settings = load_settings()
         
     def prompt_update(self, version, changelog, download_url):
+        can_self_update = (
+            sys.platform == "win32"
+            and hasattr(sys, "frozen")
+            and bool(download_url)
+            and download_url.lower().split("?")[0].endswith(".zip")
+        )
+        if not can_self_update:
+            self._prompt_release_page_update(version, changelog, download_url)
+            return
+
         current_exe_dir = os.path.dirname(sys.executable)
         test_file = os.path.join(current_exe_dir, ".update_test_permission")
         try:
@@ -2103,6 +2923,45 @@ class MainWindow(QMainWindow):
             task.error_message = ""
             task.cancel_flag = False
             task.pause_flag = False
+            self.watch_for_auto_shutdown(task)
+
+    def _prompt_release_page_update(self, version, changelog, release_url):
+        """Show an update notice for packages that can't self-update."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"Update Available: {version}")
+        dialog.setMinimumWidth(520)
+
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel(f"<b>A new version ({version}) is available!</b>"))
+        info = QLabel(
+            "Automatic in-app installation is available in the Windows build. "
+            "Download the package for your platform from the release page."
+        )
+        info.setWordWrap(True)
+        layout.addWidget(info)
+
+        text_edit = QTextEdit()
+        text_edit.setReadOnly(True)
+        text_edit.setMarkdown(changelog or "No changelog provided.")
+        layout.addWidget(text_edit)
+
+        btn_box = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Open
+            | QDialogButtonBox.StandardButton.Close)
+        open_btn = btn_box.button(QDialogButtonBox.StandardButton.Open)
+        open_btn.setText("Open Releases Page")
+        close_btn = btn_box.button(QDialogButtonBox.StandardButton.Close)
+        close_btn.setText("Later")
+
+        def open_release_page():
+            if release_url:
+                QDesktopServices.openUrl(QUrl(release_url))
+            dialog.accept()
+
+        open_btn.clicked.connect(open_release_page)
+        close_btn.clicked.connect(dialog.reject)
+        layout.addWidget(btn_box)
+        dialog.exec()
             
     def _apply_downloaded_update(self, zip_path, version=None):
         # Apply an already-downloaded release zip: extract it, then hand off to a
@@ -2304,18 +3163,46 @@ class MainWindow(QMainWindow):
     def open_settings_dialog(self):
         dialog = SettingsDialog(self.settings, self)
         if dialog.exec():
+            updated_settings = dialog.get_updated_settings()
+            old_startup = self.settings.get("start_with_windows", False)
+            new_startup = updated_settings.get("start_with_windows", False)
+            if sys.platform == "win32" and (old_startup != new_startup or new_startup):
+                startup_ok, startup_error = set_start_with_windows(new_startup)
+                if not startup_ok:
+                    updated_settings["start_with_windows"] = old_startup
+                    QMessageBox.warning(
+                        self,
+                        "Start with Windows",
+                        f"{APP_NAME} could not update the Windows startup setting.\n\n"
+                        f"{startup_error}"
+                    )
             # Merge (not replace) so keys the dialog doesn't manage — e.g. the
             # off-peak "schedule" — are preserved.
-            self.settings.update(dialog.get_updated_settings())
+            self.settings.update(updated_settings)
             save_settings(self.settings)
             self.switch_theme(self.settings.get("theme", "Dark"))
             self.max_workers = self.settings.get("max_workers", 3)
             new_timeout = self.settings.get("captcha_timeout", 10)
             self.turnstile_solver.TOKEN_TIMEOUT = new_timeout
             self.turnstile_solver.show_window = self.settings.get("show_solver_browser", False)
-            default_dir = self.settings.get("default_save_dir", os.path.join(os.path.expanduser("~"), "Downloads"))
+            default_dir = self.settings.get(
+                "default_save_dir", os.path.join(os.path.expanduser("~"), "Downloads"))
             self.dir_input.setText(default_dir)
-            self.extract_checkbox.setChecked(self.settings.get("extract_after_download", False))
+            self.extract_checkbox.setChecked(
+                self.settings.get("extract_after_download", False))
+
+            tray_available = QSystemTrayIcon.isSystemTrayAvailable()
+            if self.settings.get("close_to_tray", False) and tray_available:
+                self.tray_icon.show()
+            else:
+                self.tray_icon.hide()
+            if self.settings.get("close_to_tray", False) and not tray_available:
+                QMessageBox.information(
+                    self,
+                    "System Tray Unavailable",
+                    "This desktop does not provide a system tray, so PlatinumSpoon "
+                    "will still exit when the window is closed."
+                )
 
     # ------------------------------------------------------------------
     # Download scheduling
@@ -2466,6 +3353,7 @@ class MainWindow(QMainWindow):
                 task.error_message = ""
                 task.cancel_flag = False
                 task.pause_flag = False
+                self.watch_for_auto_shutdown(task)
                 started += 1
         logging.info("Download window opened; queued %d task(s).", started)
 
@@ -2544,6 +3432,71 @@ class MainWindow(QMainWindow):
             else:
                 self.text_links.setText(text)
 
+    def scan_web_page(self, url=None):
+        """Ask for a page URL, fetch it in the background and list its links."""
+        if not isinstance(url, str) or not url:
+            default_url = ""
+            clipboard = QApplication.clipboard()
+            if clipboard:
+                match = re.search(r'https?://[^\s"<>]+', clipboard.text() or "")
+                if match:
+                    default_url = match.group(0).rstrip(".,;)]}'\"")
+            url, ok = QInputDialog.getText(
+                self, "Scan Web Page", "Web page URL:",
+                QLineEdit.EchoMode.Normal, default_url)
+            if not ok:
+                return
+        url = (url or "").strip()
+        if not re.match(r"^https?://", url, re.IGNORECASE):
+            QMessageBox.warning(
+                self, "Invalid URL",
+                "Enter a web page address starting with http:// or https://.")
+            return
+        thread = getattr(self, "scraper_thread", None)
+        if thread is not None and thread.isRunning():
+            return
+
+        self.scan_webpage_btn.setEnabled(False)
+        self.scan_webpage_btn.setText("Scanning...")
+        self.scraper_thread = WebpageLinkScraperThread(url, self)
+        self.scraper_thread.links_found.connect(self._process_scanned_web_links)
+        self.scraper_thread.scrape_failed.connect(self._on_web_scan_failed)
+        self.scraper_thread.finished.connect(self._reset_web_scan_button)
+        self.scraper_thread.start()
+
+    def _process_scanned_web_links(self, links):
+        links = list(dict.fromkeys(links))
+        if not links:
+            QMessageBox.information(
+                self, "Scan Web Page",
+                "No supported download links were found on that page.")
+            return
+        existing = self.text_links.toPlainText().strip()
+        addition = "\n".join(links)
+        self.text_links.setPlainText(
+            addition if not existing else f"{existing}\n{addition}")
+        QMessageBox.information(
+            self, "Scan Web Page",
+            f"Found {len(links)} supported link(s). Review them in the link "
+            "box, then press Add to Queue.")
+
+    def _on_web_scan_failed(self, error):
+        QMessageBox.warning(
+            self, "Web Page Scan Failed",
+            f"Could not scan that page:\n{error}")
+
+    def _reset_web_scan_button(self):
+        sender = self.sender()
+        if sender is not None and sender is not getattr(self, "scraper_thread", None):
+            sender.deleteLater()
+            return
+        self.scan_webpage_btn.setEnabled(True)
+        self.scan_webpage_btn.setText("Scan Web Page")
+        thread = getattr(self, "scraper_thread", None)
+        self.scraper_thread = None
+        if thread is not None:
+            thread.deleteLater()
+
     def add_links(self):
         text = self.text_links.toPlainText().strip()
         if not text:
@@ -2560,7 +3513,7 @@ class MainWindow(QMainWindow):
         folder_name, ok = QInputDialog.getText(
             self, 
             "Batch Folder Name", 
-            "Enter a folder name for these files:\n(This groups main game and optional files together)",
+            "Enter a folder name for these files:\n(This groups related files together)",
             QLineEdit.EchoMode.Normal,
             suggested_folder
         )
@@ -2622,25 +3575,10 @@ class MainWindow(QMainWindow):
                     task.is_selected = (state == Qt.CheckState.Checked)
                     
     def handle_item_selection_changed(self):
-        for i in range(self.tree.topLevelItemCount()):
-            top_item = self.tree.topLevelItem(i)
-            if top_item.isSelected():
-                top_item.setCheckState(1, Qt.CheckState.Checked)
-            else:
-                top_item.setCheckState(1, Qt.CheckState.Unchecked)
-
-            for j in range(top_item.childCount()):
-                child = top_item.child(j)
-                if top_item.isSelected() or child.isSelected():
-                    child.setCheckState(1, Qt.CheckState.Checked)
-                    task = next((t for t in self.tasks if t.tree_item == child), None)
-                    if task:
-                        task.is_selected = True
-                else:
-                    child.setCheckState(1, Qt.CheckState.Unchecked)
-                    task = next((t for t in self.tasks if t.tree_item == child), None)
-                    if task:
-                        task.is_selected = False
+        # Row highlighting is visual only. Which downloads are acted on is
+        # controlled by the Sel-column checkboxes, so selecting a row must
+        # never silently check or uncheck it.
+        return
 
     def get_selected_tasks(self):
         checked = [t for t in self.tasks if t.tree_item and t.tree_item.checkState(1) == Qt.CheckState.Checked]
@@ -2669,6 +3607,7 @@ class MainWindow(QMainWindow):
                 task.error_message = ""
                 task.cancel_flag = False
                 task.pause_flag = False
+                self.watch_for_auto_shutdown(task)
 
     def pause_selected(self):
         for task in self.get_selected_tasks():
@@ -2695,6 +3634,7 @@ class MainWindow(QMainWindow):
                 task.cancel_flag = False
                 task.pause_flag = False
                 task.retry_count = 0
+                self.watch_for_auto_shutdown(task)
 
     def force_redownload_selected(self):
         tasks_to_redownload = self.get_selected_tasks()
@@ -2748,6 +3688,7 @@ class MainWindow(QMainWindow):
             task.total_bytes = 0
             task.error_message = ""
             task.status = "Pending"
+            self.watch_for_auto_shutdown(task)
             # A fresh download of an update asks again when it completes.
             task.install_handled = False
             self.extracted_folders.discard(task.folder_name)
@@ -3026,7 +3967,129 @@ class MainWindow(QMainWindow):
             batch_item.setData(0, Qt.ItemDataRole.UserRole, prog)
             batch_item.setData(1, Qt.ItemDataRole.UserRole, batch_status)
 
+        self._sync_task_notifications()
+        self.arrange_queue()
+        self.check_auto_shutdown()
         self._check_update_task_done()
+
+    def _sync_task_notifications(self):
+        """Notify once when a task reaches a completed or failed state."""
+        for task in self.tasks:
+            self._notify_task_if_new(task)
+
+    def _notify_task_if_new(self, task):
+        status = task.status
+        terminal = (
+            status == "Completed"
+            or status == "CAPTCHA Timeout"
+            or status.startswith("Error")
+            or status.startswith("Extract Error")
+        )
+        if not terminal:
+            with self._notification_lock:
+                self._notified_task_status.pop(task.uid, None)
+            return
+        with self._notification_lock:
+            if self._notified_task_status.get(task.uid) == status:
+                return
+            self._notified_task_status[task.uid] = status
+        self._notify_download_result(task)
+
+    def handle_auto_shutdown_toggle(self, checked):
+        """Arm a fresh shutdown cycle without reacting to completed history."""
+        self._auto_shutdown_armed = False
+        self._auto_shutdown_triggered = False
+        self._auto_shutdown_pending_uids.clear()
+        if checked:
+            self._show_desktop_notification(
+                "Auto Shutdown",
+                "The computer will shut down when the queue finishes.",
+                False,
+            )
+
+    def watch_for_auto_shutdown(self, task):
+        """Include explicitly started work even if it finishes between UI ticks."""
+        if self.auto_shutdown_checkbox.isChecked():
+            self._auto_shutdown_pending_uids.add(task.uid)
+            self._auto_shutdown_armed = True
+
+    def check_auto_shutdown(self):
+        """Schedule shutdown once an armed queue has completely settled."""
+        if (
+            not self.auto_shutdown_checkbox.isChecked()
+            or self._auto_shutdown_triggered
+        ):
+            return
+
+        for task in self.tasks:
+            if task.status in AUTO_SHUTDOWN_WORK_STATUSES:
+                self._auto_shutdown_pending_uids.add(task.uid)
+
+        if self._auto_shutdown_pending_uids:
+            self._auto_shutdown_armed = True
+
+        watched_tasks = [
+            task for task in self.tasks
+            if task.uid in self._auto_shutdown_pending_uids
+        ]
+        if not self._auto_shutdown_armed or not watched_tasks:
+            return
+
+        # Paused work is intentionally not terminal: resuming it should remain
+        # part of the same shutdown cycle.
+        if not all(is_auto_shutdown_terminal(task.status) for task in watched_tasks):
+            return
+
+        # Extraction runs once per second in the manager. Do not shut down in
+        # the brief interval after a batch completes but before extraction
+        # starts. A batch with a failed download is not extractable and must
+        # not hold shutdown open forever.
+        if self.extract_checkbox.isChecked():
+            folders = {}
+            for task in self.tasks:
+                folders.setdefault(task.folder_name, []).append(task)
+            extraction_states = {"Completed", "Extracted", "Extracting..."}
+            for folder_name, folder_tasks in folders.items():
+                if folder_name in self.extracted_folders:
+                    continue
+                if any(getattr(task, "is_update", False) for task in folder_tasks):
+                    continue
+                if (
+                    all(task.status in extraction_states for task in folder_tasks)
+                    and any(task.status == "Completed" for task in folder_tasks)
+                ):
+                    return
+
+        self.request_system_shutdown()
+
+    def request_system_shutdown(self):
+        self._auto_shutdown_triggered = True
+        try:
+            kwargs = {"close_fds": True}
+            if sys.platform == "win32":
+                kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+            subprocess.Popen(auto_shutdown_command(), **kwargs)
+
+            # One-shot: uncheck without resetting the triggered guard while
+            # update_ui is still running.
+            self.auto_shutdown_checkbox.blockSignals(True)
+            self.auto_shutdown_checkbox.setChecked(False)
+            self.auto_shutdown_checkbox.blockSignals(False)
+            self._show_desktop_notification(
+                "Auto Shutdown",
+                "Queue finished - system shutdown has been requested.",
+                False,
+            )
+        except Exception as e:
+            logging.error("Failed to schedule automatic shutdown: %s", e)
+            self._auto_shutdown_triggered = False
+            self.auto_shutdown_checkbox.setChecked(False)
+            QMessageBox.critical(
+                self,
+                "Auto Shutdown Failed",
+                "The system shutdown could not be scheduled:\n"
+                f"{format_error_message(e)}"
+            )
 
     def download_manager(self):
         while True:
@@ -3120,7 +4183,12 @@ class MainWindow(QMainWindow):
                 # If ANY task in this folder is currently Extracting..., don't spawn another thread
                 if any(t.status == "Extracting..." for t in tasks_in_folder):
                     continue
-                    
+
+                # Make sure a just-finished batch notifies before its status
+                # moves on to Extracting... (the UI timer may not have ticked).
+                for task in tasks_in_folder:
+                    self._notify_task_if_new(task)
+
                 self.extracted_folders.add(folder_name)
                 threading.Thread(target=self.extract_folder, args=(tasks_in_folder,), daemon=True).start()
 
