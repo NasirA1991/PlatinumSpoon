@@ -6,7 +6,9 @@ hand.
 ## Release assets
 
 `.github/workflows/release.yml` builds these on `v*` tags and on manual
-dispatch (a tag creates the GitHub release):
+dispatch (a tag creates the GitHub release). The macOS artifacts are built by
+`.github/workflows/macos.yml` (same tag / manual dispatch) and attached to the
+same release, because hosted macOS runners are capacity-constrained:
 
 | Asset | Description |
 |---|---|

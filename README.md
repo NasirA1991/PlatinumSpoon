@@ -168,10 +168,11 @@ Everything is built on GitHub Actions, so maintainers only touch code, docs and 
 * **`Release`** (`.github/workflows/release.yml`) runs on `v*` tags and by `workflow_dispatch`. It:
   * checks the tag/version against all version sources,
   * runs the test suite,
-  * builds the source tarball, Linux bundle/AppImage/Flatpak, Windows portable zip and the macOS DMG/zip,
+  * builds the source tarball, Linux bundle/AppImage/Flatpak and the Windows portable zip,
   * smoke-tests every Linux/macOS artifact,
   * attaches `SHA256SUMS` and generates release notes from the matching `CHANGELOG.md` section.
   Pushing a `v*` tag creates the GitHub release and publishes `platinumspoon-bin` to the AUR (when enabled).
+* **`macOS package`** (`.github/workflows/macos.yml`) runs on tags and by manual dispatch; it builds the Intel macOS DMG/zip (works on Apple Silicon via Rosetta 2) and attaches it to the release. It is a separate workflow because GitHub's hosted macOS runners are capacity-constrained and would otherwise block releases.
 * **`Publish AUR (git)`** (`.github/workflows/aur-git.yml`) publishes `platinumspoon-git` on every push to `main` (when enabled).
 
 ### Release checklist
