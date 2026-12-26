@@ -27,11 +27,7 @@ jobs:
       - name: Install Flatpak tooling and runtime libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak flatpak-builder appstream desktop-file-utils dbus-x11 xvfb xauth \
-            libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 \
-            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
-            libxcb-shape0 libxcb-xkb1 libxcb-xinerama0 libnss3 libnspr4 \
-            libgbm1 libasound2
+          sudo apt-get install -y flatpak flatpak-builder appstream desktop-file-utils dbus-x11 xvfb xauth
           sudo flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           sudo flatpak install -y --noninteractive flathub org.kde.Platform//6.12 org.kde.Sdk//6.12
       - name: Install Python build dependencies
