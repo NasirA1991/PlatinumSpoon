@@ -1,13 +1,18 @@
 # Provider core — design proposal (revision 2, review decisions applied)
 
-**Status — proposal, revised after review.** Revision 1 was reviewed as commit
+**Status — core contract with review corrections.** Revision 1 was reviewed as commit
 `5a716869edccf128f8e9d915825a13b34ac2cadd` by Codex, with Mistral's request for
 changes. Conditional approval covers the design revision and the core
 implementation that follows it. This revision records those decisions and
 applies them throughout; where a decision reverses revision 1, the reversal is
-recorded explicitly. The document remains a proposal for the contract: code
-blocks below are the exact signatures the core stage implements, not yet the
-migrated consumers.
+recorded explicitly. The core implements the public API. Consumer examples describe the next migration stage.
+
+Review of `e745f42` found late notifications, a zero-countdown submission
+after cancellation and unsafe exception text. Preserve the API and enforce
+the existing cancellation and privacy requirements at every result boundary.
+Validate resolved URLs as well as inputs. Reject invalid registration metadata
+and keep built-in provider declarations read-only. The tests below cover these
+cases with synthetic responses.
 
 **Review decisions recorded (this prompt supersedes the earlier assignment):**
 
@@ -293,7 +298,7 @@ class ResolvedLink:
     url: str                                  # absolute direct URL, session-scoped
     mode: TransferMode
     user_agent: str | None = None             # only ever the solver's UA for SESSION links
-    cookies: Mapping[str, str] = {}            # read-only defensive copy; SESSION links only
+    cookies: Mapping[str, str] = field(default_factory=dict)            # read-only defensive copy; SESSION links only
 ```
 
 - No `filename` hint (revision 1 proposal withdrawn): task naming keeps using
@@ -305,6 +310,10 @@ class ResolvedLink:
   cookies/UA **only** for `SESSION` providers; a `DIRECT` link (BZZHR,
   FileKeeper, ordinary) carries neither — the direct downloader keeps using
   its own `PlatinumSpoon/<version>` UA and no cookies, exactly as today.
+- The legacy service returns a flat cookie dictionary without domain or path
+  metadata. DeepSeek must select cookies for the destination before flattening
+  them and prevent session reuse across unrelated destinations or redirects.
+  The core cannot recover domain information from a flat dictionary.
 - Defensive copies: `cookies` is copied on construction and exposed as a
   read-only mapping, so later mutations of the solver's state cannot leak into
   a resolved link.
@@ -408,10 +417,10 @@ _MISSING_BROWSER_MARKERS = (
 def translate_browser_exception(exc: Exception) -> ProviderError:
     # already-typed errors pass through; timeout markers -> ProviderTimeout;
     # missing-browser markers -> BrowserUnavailable; anything else ->
-    # TransientProviderError. Messages are preserved verbatim for the user.
+    # TransientProviderError. Return safe user-facing messages without raw exception details.
 
 def solved_to_resolved_link(result: dict, mode: TransferMode) -> ResolvedLink:
-    # missing dict or missing/empty direct_url -> ProviderTimeout (today's
+    # missing/empty direct_url in a result dict -> ProviderTimeout (today's
     # "The file host did not return a direct download link." outcome);
     # SESSION links get defensive copies of cookies/user_agent;
     # DIRECT links get neither (credentials stay scoped to their destination).
@@ -419,7 +428,7 @@ def solved_to_resolved_link(result: dict, mode: TransferMode) -> ResolvedLink:
 def resolve_with_browser(url: str, context: WorkerContext,
                          mode: TransferMode) -> ResolvedLink:
     # entry cancel check -> require_browser -> get_direct_link(notify) ->
-    # translate any exception (cancel wins) -> solved_to_resolved_link ->
+    # check cancellation before classifying errors or converting the result ->
     # exit cancel check. The mode argument is the provider's declared
     # transfer_mode, so the resolved mode cannot contradict the declaration.
 ```
@@ -460,27 +469,26 @@ def _context_for(task) -> WorkerContext:
 
 ```python
 def download_worker(self, task):
+    task._dl_url = task._dl_cookies = task._dl_user_agent = None
     if task.is_update:                       # §9: updates bypass host resolution entirely
         self._download_direct_file(task)     # and never get task._dl_url
         return
     if self._stopped(task):                 # before resolution
         return
-    task._dl_url = task._dl_cookies = task._dl_user_agent = None   # clear stale state
     try:
         provider = self.registry.lookup(task.link)          # may raise UnsupportedLink
         resolved = provider.resolve(task.link, _context_for(task))
         ensure_declared_mode(provider, resolved)            # cheap invariant check
     except OperationCancelled:              # cancellation wins, always
         return                               # status already Paused/Cancelled; never retried
-    except UnsupportedLink as e:
-        task.status = "Error"; task.error_message = str(e); return
-    except ProviderTimeout:
-        task.status = "CAPTCHA Timeout"; task.error_message = ...; return   # no retry, no counter
-    except FileUnavailable as e:             # retry-eligible, v1.7.2 parity
-        _maybe_auto_retry(task, f"Could not get the direct download link. {e}")
-        return
-    except TransientProviderError as e:      # includes BrowserUnavailable
-        _maybe_auto_retry(task, f"Could not get the direct download link. {e}")
+    except ProviderError as error:
+        if self._stopped(task):
+            return
+        if isinstance(error, (FileUnavailable, TransientProviderError)):
+            _maybe_auto_retry(task, str(error))
+        else:
+            task.status = "CAPTCHA Timeout" if isinstance(error, ProviderTimeout) else "Error"
+            task.error_message = str(error)
         return
     if self._stopped(task):                 # after resolution, before transfer
         return
@@ -499,11 +507,12 @@ def download_worker(self, task):
 (decision B1), transport unchanged:
 
 ```python
-provider = registry.lookup(line)                     # UnsupportedLink for garbage
-if provider.resolution_kind is not ResolutionKind.BROWSER:
-    print("Skipped: not a browser-host link; use the desktop app.", file=sys.stderr)
-    continue                                         # counts as a failure in Completed/total
-resolved = provider.resolve(line, cli_context)      # CLI keeps its curl transport
+def resolve_cli_line(line, cli_context):
+    provider = registry.lookup(line)
+    if provider.resolution_kind is not ResolutionKind.BROWSER:
+        raise UnsupportedLink("Use the desktop app for this link type.")
+    return ensure_declared_mode(provider, provider.resolve(line, cli_context))
+# Handle ProviderError per future. Count it as one failed input and continue.
 ```
 
 The CLI keeps exactly its three browser hosts and their existing curl
@@ -517,9 +526,14 @@ turns that into an immediate, honest failure without adding capability.
 checks (decision 4):
 
 ```python
-supported = [link for link in page_links
-             if registry.supports(link)          # validates first; False for malformed
-             or self._looks_like_download(link)]  # extension heuristic only after
+supported = []
+for link in page_links:
+    try:
+        provider = registry.lookup(link)
+    except UnsupportedLink:
+        continue
+    if provider is not registry.direct or self._looks_like_download(link):
+        supported.append(link)
 ```
 
 A host page link is recognized even without an archive extension
@@ -544,10 +558,10 @@ fragment — match nothing (§5.2 hostname-only matching).
 4. Countdown: `ctx.wait(countdown + 1)` — 0.25 s slices; a cancel returns
    False. The moved `resolve_form_link` treats a False sleep return as
    "stop before form submission" and raises `OperationCancelled` — the
-   "before form submission" checkpoint, delivered through the legacy `sleep`
+   countdown checkpoint, delivered through the legacy `sleep`
    hook with no new parameter (all current sleep callbacks return None and
    are unaffected).
-5. POST `op=download2`; a missing redirect → `FileUnavailable` ("didn't
+5. Check cancellation immediately before POST even for zero countdown. POST `op=download2`; a missing redirect → `FileUnavailable` ("didn't
    return a download link (HTTP …)"); success → exit cancel check →
    `ResolvedLink(url, mode=TransferMode.DIRECT)` — no cookies, no UA.
 6. Worker: `_stopped` before transfer → `_download_direct_file` → reserve
@@ -634,7 +648,7 @@ with its existing curl transport regardless of desktop mode (decision B1).
 ## 8. Error mapping and cancellation semantics
 
 Worker classification (migration stage) — the typed errors replace the
-`"after … seconds"` string heuristic; user-visible messages are preserved:
+`"after … seconds"` string heuristic; safe user-visible messages preserve the category of failure:
 
 | Typed error | Legacy signal | Worker outcome | Auto-retry | Counter |
 | --- | --- | --- | --- | --- |
@@ -642,6 +656,8 @@ Worker classification (migration stage) — the typed errors replace the
 | `ProviderTimeout` | the four cf_turnstile timeout shapes (lines 489, 565, 710, 784) or missing/empty `direct_url` | status `CAPTCHA Timeout` | never | unchanged |
 | `FileUnavailable` | `ResolveError` from the form host (password, CAPTCHA demanded, no download button, no redirect) | status `Error`, message preserved | **yes — v1.7.2 parity kept** (revision 1's exclusion is withdrawn) | +1 per retry, as today |
 | `TransientProviderError` | browser disconnect, navigation failure, tab hijack, network errors, **and browser-host "unavailable" messages** (BZZHR's no-download-button / keeps-sending-away family, FuckingFast HTTP failures) | status `Error` | yes (≤3, when enabled) | +1 per retry |
+| `BrowserUnavailable` | "No Chromium-based browser was found", "Couldn't start the CAPTCHA browser" | status `Error`, browser-specific message | yes (≤3, when enabled) | +1 per retry |
+| `UnsupportedLink` | malformed/non-HTTP(S)/invalid-port URL | status `Error`, "unsupported link" message without the URL | never | unchanged |
 
 > Implementation clarification recorded with the core PR (per §15's rule): B2's
 > decision text enumerates the five timeout mappings and treats everything
@@ -653,8 +669,6 @@ Worker classification (migration stage) — the typed errors replace the
 > because `FileUnavailable` and `TransientProviderError` share one worker
 > treatment (status `Error`, optional retry ≤3). `FileUnavailable` remains the
 > form host's type, where the legacy `ResolveError` gives an exact signal.
-| `BrowserUnavailable` | "No Chromium-based browser was found", "Couldn't start the CAPTCHA browser" | status `Error`, browser-specific message | yes (≤3, when enabled) | +1 per retry |
-| `UnsupportedLink` | malformed/non-HTTP(S)/invalid-port URL | status `Error`, "unsupported link" message without the URL | never | unchanged |
 
 Cancellation wins over late errors, notifications and retries: the
 classification order in §6.1 checks `OperationCancelled` first, and the
@@ -740,7 +754,9 @@ Rollback per stage — no stage changes serialized formats, so every rollback is
   - Cancellation flow: provider entry with a cancelled context raises
     `OperationCancelled`; FileKeeper pre-submission cancel via a `False`
     sleep return raises `OperationCancelled` **before** the form POST (mock
-    server records no posts); cancellation wins over a late provider error
+    server records no posts); repeat at zero delay. Suppress late callbacks,
+    check cancellation before interpreting empty results and form failures,
+    and verify error tracebacks omit signed URLs. Cancellation wins over a late provider error
     and over a successful late result.
   - Import isolation: importing `providers` and `host_providers` pulls in no
     Qt, no `nodriver`, no `curl_cffi` in `sys.modules`, and starts no
