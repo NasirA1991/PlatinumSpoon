@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.7.1] - 2026-12-26
+
+### Added
+
+- **Lifetime download statistics** — **Tools → Statistics...** shows the total bytes downloaded, the number of completed downloads, and the first and most recent completion times. The totals survive task/file deletion, and the first launch seeds them from completed entries already in your history.
+- **Settings and statistics backup** — the Statistics dialog can export a portable JSON backup and restore settings plus lifetime stats on a new machine.
+
+### Fixed
+
+- **Transient solver disconnects** — if the browser/CDP connection drops while a link is being resolved (for example "no close frame received or sent"), the solver now tears down the browser and retries once with a fresh one. CAPTCHA timeouts and host HTTP errors are not retried.
+
 ## [v1.7.0] - 2026-12-26
 
 ### Highlights

@@ -36,9 +36,10 @@ PlatinumSpoon is a community-maintained fork of [SilverSpoon](https://github.com
 
 - **Community fixes and features** — merged upstream pull requests plus additions inspired by the SilverSpoon Enhanced and SilverSpoon Reforged forks.
 - **Queue and desktop tools** — five themes, reversible column sorting, drag-and-drop reordering, system tray, desktop notifications, optional auto-shutdown and Start with Windows.
+- **Lifetime stats and backup** — **Tools → Statistics...** shows total downloaded data and completed downloads, and can back up/restore settings plus statistics.
 - **Imports and discovery** — DLC containers, text/HTML link files and a built-in web-page link scanner.
 - **Verified downloads** — resume ranges and final sizes are checked, short files resume, corrupt oversized partials are removed, and progress never passes 100%.
-- **A sturdier solver** — click-based FuckingFast solving, newer nodriver support, Linux Brave detection, stale profile cleanup and broader macOS/Linux browser discovery.
+- **A sturdier solver** — click-based FuckingFast solving, newer nodriver support, Linux Brave detection, transient browser-disconnect retries, stale profile cleanup and broader macOS/Linux browser discovery.
 - **Ready packages** — Windows portable zip, Linux AppImage, Flatpak, portable tarball and AUR packages. macOS packaging is currently paused (see [FAQ](#faq)).
 
 ## Install
@@ -76,7 +77,7 @@ python platinumspoon.py
 4. If the CAPTCHA browser pops up, complete the check and the download continues. Pause, cancel, retry and force-redownload are on the action bar or right-click menu.
 5. Right-click a task → **Copy Direct Link**, or press **Copy Links**, to copy every resolved direct URL for another downloader. Drag rows to reorder them, click a column heading to sort, and use **View → Arrange by** for more options.
 
-**Tools → Settings** covers concurrency, connections per download, bandwidth limit, CAPTCHA timeout/window, tray, notifications, theme and more. **Tools → Download Scheduler…** can start and pause the queue during a weekly or one-off window; the summary is saved to `~/.platinumspoon_offpeak_report.jsonl`.
+**Tools → Settings** covers concurrency, connections per download, bandwidth limit, CAPTCHA timeout/window, tray, notifications, theme and more. **Tools → Statistics…** shows lifetime totals and backs up settings plus stats. **Tools → Download Scheduler…** can start and pause the queue during a weekly or one-off window; the summary is saved to `~/.platinumspoon_offpeak_report.jsonl`.
 
 ### Command line
 

@@ -52,7 +52,7 @@ gh secret set AUR_SSH_PRIVATE_KEY -R NasirA1991/PlatinumSpoon < ~/.ssh/aur_plati
 After the key is accepted by AUR, publish the packages:
 
 ```sh
-gh workflow run release.yml -R NasirA1991/PlatinumSpoon --ref v1.7.0
+gh workflow run release.yml -R NasirA1991/PlatinumSpoon --ref v1.7.1
 gh workflow run aur-git.yml -R NasirA1991/PlatinumSpoon --ref main
 ```
 
@@ -68,19 +68,19 @@ python -m pip install -r requirements.txt pyinstaller playwright
 python -m playwright install chromium
 
 # Linux bundle -> dist/PlatinumSpoon-<ver>-linux-x86_64.tar.gz
-./packaging/linux/build-bundle.sh 1.7.0 dist
+./packaging/linux/build-bundle.sh 1.7.1 dist
 
 # AppImage (extracts the bundle above)
-./packaging/appimage/build.sh 1.7.0 dist
+./packaging/appimage/build.sh 1.7.1 dist
 
 # Flatpak (needs flatpak + org.kde.Platform/Sdk 6.12)
 mkdir -p packaging/flatpak/bundle
-tar -xzf dist/PlatinumSpoon-1.7.0-linux-x86_64.tar.gz \
+tar -xzf dist/PlatinumSpoon-1.7.1-linux-x86_64.tar.gz \
   -C packaging/flatpak/bundle --strip-components=1
-./packaging/flatpak/build.sh 1.7.0 dist
+./packaging/flatpak/build.sh 1.7.1 dist
 
 # macOS app + dmg (run on macOS)
-./packaging/macos/build-app.sh 1.7.0 dist
+./packaging/macos/build-app.sh 1.7.1 dist
 
 # Windows (run on Windows from the repo root; or use build_exe.bat)
 python -m pip install -r requirements.txt pyinstaller playwright
