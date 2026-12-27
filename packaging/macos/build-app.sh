@@ -104,9 +104,16 @@ fi
 browser_dir="$app/Contents/MacOS/playwright-chromium"
 mkdir -p "$browser_dir"
 rm -rf "$browser_dir/$(basename "$chromium_app")"
-# Preserve the browser's nested signature and seal the final app after copying.
-ditto "$chromium_app" "$browser_dir/$(basename "$chromium_app")"
+# Chrome for Testing can arrive unsigned. Seal nested code before the
+# enclosing bundle, preserving a valid vendor signature when present.
+browser_copy="$browser_dir/$(basename "$chromium_app")"
+ditto "$chromium_app" "$browser_copy"
+if ! codesign --verify --deep "$browser_copy" 2>/dev/null; then
+    codesign --force --deep --sign - "$browser_copy"
+fi
+codesign --verify --deep "$browser_copy"
 codesign --force --sign - "$app"
+codesign --verify "$app"
 
 # Fail loudly instead of shipping an incomplete app.
 if ! find "$app" -type d -name 'curl_cffi-*.dist-info' | grep . >/dev/null; then
