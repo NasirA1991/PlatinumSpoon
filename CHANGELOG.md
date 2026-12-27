@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.8.1] - 2026-12-27
+
+### Download fixes
+
+- DataNodes: recognizes the current “Your download is ready” page and its short **Continue** button, skips hidden or stale controls, and bounds stalled browser waits instead of timing out silently.
+- FileKeeper: frozen Linux/macOS builds now locate a usable system or bundled CA bundle when the bundled OpenSSL default paths do not exist; network, TLS and HTTP failures show clear, redacted messages.
+- FuckingFast: parses file IDs from the URL path safely, follows relative redirect targets, and reports host HTTP failures with safe status-only messages.
+
+### Queue
+
+- Added a **Source** column showing whether a queued link is from FuckingFast, DataNodes, FileKeeper, BZZHR or a direct link. Batch folders show the shared source or **Multiple** for mixed folders.
+
 ## [v1.8.0] - 2026-12-27
 
 ### More reliable link handling
