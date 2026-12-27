@@ -6,10 +6,13 @@ release packages. The local commands below are for testing packaging changes.
 ## Release assets
 
 `.github/workflows/release.yml` builds these on `v*` tags and on manual
-dispatch (a tag creates the GitHub release). The macOS artifacts are built by
-`.github/workflows/macos.yml`, which is manual-only and disabled unless the
-repository variable `MACOS_ENABLED` is set to `true`, because hosted macOS
-runners are capacity-constrained:
+dispatch (a tag creates the GitHub release). Run the separate
+`macOS package` workflow on the desired ref to build for Apple Silicon
+(`macos-15`) or Intel (`macos-15-intel`). It verifies the DMG and launches
+the app from the ZIP before uploading both as a workflow artifact. For
+publication, check that the build tree matches the release tag, then attach
+the verified files and include their digests in `SHA256SUMS`. The macOS
+job has read-only repository access and runs independently of other packages.
 
 | Asset | Description |
 |---|---|
@@ -18,8 +21,8 @@ runners are capacity-constrained:
 | `PlatinumSpoon-<ver>-x86_64.AppImage` | single-file AppImage built from that bundle |
 | `PlatinumSpoon-<ver>-x86_64.flatpak` | Flatpak bundle (requires `org.kde.Platform//6.12`) |
 | `PlatinumSpoon-<ver>-windows-x86_64.zip` | portable Windows build with Chromium and 7-Zip |
-| `PlatinumSpoon-<ver>-macOS-x86_64.dmg` | macOS disk image with the `.app` (Chromium + 7-Zip bundled; runs on Apple Silicon via Rosetta 2) — when the manual macOS workflow is enabled |
-| `PlatinumSpoon-<ver>-macOS-x86_64.zip` | zipped `.app` — when the manual macOS workflow is enabled |
+| `PlatinumSpoon-<ver>-macOS-<arch>.dmg` | macOS disk image with the `.app` (arm64 or x86_64, ad-hoc signed without notarization) |
+| `PlatinumSpoon-<ver>-macOS-<arch>.zip` | zipped `.app` |
 | `SHA256SUMS` | checksums for the main release workflow assets |
 
 The version comes from `CURRENT_VERSION` in `platinumspoon.py`; the tag (if
@@ -98,7 +101,7 @@ folder. Distribute the entire `PlatinumSpoon` directory.
 
 ### macOS
 
-On a Mac, run `./packaging/macos/build-app.sh 1.7.2 dist`, replacing the example
+On a Mac, run `./packaging/macos/build-app.sh 1.8.0 dist`, replacing the example
 version with the one reported by the version check.
 
 ## Screenshots

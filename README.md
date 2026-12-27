@@ -27,7 +27,7 @@ Open **Assets** on the [release page](https://github.com/NasirA1991/PlatinumSpoo
 | **Linux** | Download the **.AppImage**. In the file's properties, allow it to run as a program, then open it. |
 | **Arch Linux and derivatives** | Install [platinumspoon-bin](https://aur.archlinux.org/packages/platinumspoon-bin) from the AUR. With paru, run `paru -S platinumspoon-bin`. Launch **PlatinumSpoon** from the application menu. |
 
-Prefer [Flatpak or the portable Linux archive](docs/usage.md#linux-installation-options)? On macOS, [run from source](#build-from-source). There is currently no packaged Mac release.
+Prefer [Flatpak or the portable Linux archive](docs/usage.md#linux-installation-options)? On macOS, [run from source](#build-from-source) or check the release assets for an optional Mac build. Mac packages are not notarized by Apple.
 
 ## Quick start
 

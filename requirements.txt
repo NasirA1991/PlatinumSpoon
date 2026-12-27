@@ -1,4 +1,5 @@
-curl_cffi>=0.7,<1.0
+# 0.11.2 adds Session/request discard_cookies used for cookie isolation.
+curl_cffi>=0.11.2,<1.0
 # pre-1.0, minor bumps can break the CAPTCHA solver
 nodriver>=0.50,<0.51
 PyQt6>=6.11.0
