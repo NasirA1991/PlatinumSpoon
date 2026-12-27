@@ -173,21 +173,19 @@ def test_missing_middle_volume_is_reported_by_name():
         assert s.missing_volumes == (os.path.basename(volumes[1]),)
 
 
-def test_missing_tail_volume_with_clean_sizes_is_missing():
+def test_missing_tail_volume_with_clean_sizes_is_ambiguous():
     if not SEVEN_ZIP:
         print("    (skipped: no 7z available)")
         return
     with tempfile.TemporaryDirectory() as d:
         volumes = _make_split(d, "Tail", "7z")
         sizes = {os.path.basename(v): os.path.getsize(v) for v in volumes}
-        # Tail volume missing on disk while every supplied size matches:
-        # the tool's premature end plus clean sizes justify the missing
-        # next volume's conventional name.
+        # The supplied subset could also have suffered same-size corruption.
         os.remove(volumes[-1])
         r = _verify(volumes[:-1], sizes)
         s = _one(r)
-        assert s.outcome is AV.Outcome.MISSING, s
-        assert s.missing_volumes == (os.path.basename(volumes[-1]),)
+        assert s.outcome is AV.Outcome.AMBIGUOUS, s
+        assert s.missing_volumes == () and s.damaged_volumes == ()
         # Without known sizes the same failure honestly stays ambiguous.
         r = _verify(volumes[:-1])
         s = _one(r)
@@ -195,7 +193,7 @@ def test_missing_tail_volume_with_clean_sizes_is_missing():
         assert s.missing_volumes == () and s.damaged_volumes == ()
 
 
-def test_password_required_until_supplied():
+def test_encrypted_archives_do_not_prompt():
     if not SEVEN_ZIP:
         print("    (skipped: no 7z available)")
         return
@@ -212,15 +210,9 @@ def test_password_required_until_supplied():
             r = _verify([os.path.join(d, name)])
             s = _one(r)
             # No prompt, no hang, no wrong "corrupt" verdict: just the
-            # fact that a password is needed (wrong retries included).
+            # fact that a password is needed.
             assert s.outcome is AV.Outcome.PASSWORD_REQUIRED, (name, s)
             assert s.damaged_volumes == () and s.missing_volumes == ()
-            r = _verify([os.path.join(d, name)], password=PASSWORD)
-            s = _one(r)
-            assert s.outcome is AV.Outcome.VERIFIED, (name, s)
-            r = _verify([os.path.join(d, name)], password="wrong-password")
-            s = _one(r)
-            assert s.outcome is AV.Outcome.PASSWORD_REQUIRED, (name, s)
         assert _snapshot(d) == before
 
 

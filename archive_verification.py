@@ -19,11 +19,8 @@ Boundary rules agreed for this milestone:
 * No Qt, no network, no download-engine or GUI imports. The GUI owns
   worker threads, progress display and confirmation dialogs; this module
   only computes typed results.
-* No specific volume is blamed unless the evidence names it: a known-size
-  mismatch on that file, or a tool error naming that volume's basename. A
-  failed test is never attributed to the entry volume or to an archived
-  member's filename - a member-level CRC error proves that *some* volume in
-  the set is damaged, never which one.
+* Only size evidence identifies a specific damaged volume. An archived
+  member can have exactly the same name as any of its containing volumes.
 * Diagnostics carry basenames only - never absolute paths or URLs.
 
 The tool-output classification was written against observed 7-Zip
@@ -35,7 +32,6 @@ import re
 import subprocess
 import sys
 import threading
-import time
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Iterable, List, Optional, Tuple
@@ -86,14 +82,10 @@ _DATA_ERROR_RE = re.compile(
 class Outcome(Enum):
     """What verification established for one archive set.
 
-    VERIFIED          every supplied volume was present, sizes matched where
-                      known, and 7-Zip read the whole set with every archived
-                      member's checksum passing,
+    VERIFIED          7-Zip tested the archive successfully,
     MISSING           a volume the set needs is not there (absent from disk,
                       a gap in the numbering, or proved absent by the tool),
-    DAMAGED           confirmed damage with clearly identified file(s) - a
-                      known-size mismatch on that file, or a tool error
-                      naming that volume's basename,
+    DAMAGED           a known-size mismatch without a passing archive test,
     AMBIGUOUS         the set failed verification but the damaged volume
                       could not be identified (set-level failure),
     PASSWORD_REQUIRED the archive is encrypted and no usable password was
@@ -162,15 +154,21 @@ def _classify_filename(name):
                 "zip": SequenceKind.SPLIT_ZIP,
                 "rar": SequenceKind.SPLIT_RAR}[match.group("ext").lower()]
         num = match.group("num")
+        if len(num) > 16 or int(num) == 0:
+            return None
         return _NameParts(base, base.lower(), kind, int(num), len(num))
     match = _RAR_PART_RE.match(name)
     if match:
         num = match.group("num")
+        if len(num) > 16 or int(num) == 0:
+            return None
         return _NameParts(match.group("base"), match.group("base").lower(),
                           SequenceKind.RAR_PART, int(num), len(num))
     match = _BARE_SPLIT_RE.match(name)
     if match:
         num = match.group("num")
+        if len(num) > 16 or int(num) == 0:
+            return None
         return _NameParts(match.group("base"), match.group("base").lower(),
                           SequenceKind.SPLIT_GENERIC, int(num), len(num))
     stem, ext = os.path.splitext(name)
@@ -429,15 +427,18 @@ def _run_tool(cmd, on_percent, should_stop):
         creationflags=_CREATIONFLAGS,
     )
     stopped = threading.Event()
+    finished = threading.Event()
+    watcher = None
     if should_stop is not None:
         def watch():
-            while proc.poll() is None:
+            while not finished.is_set() and proc.poll() is None:
                 if should_stop():
                     stopped.set()
                     proc.kill()
                     return
-                time.sleep(0.2)
-        threading.Thread(target=watch, daemon=True).start()
+                finished.wait(0.2)
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
     buffer = b""
     try:
         while True:
@@ -449,11 +450,16 @@ def _run_tool(cmd, on_percent, should_stop):
                 found = _PERCENT_RE.findall(chunk)
                 if found:
                     on_percent(min(100, int(found[-1])))
-    finally:
-        if stopped.is_set() and proc.poll() is None:
-            proc.kill()
         proc.wait()
+    finally:
+        # A callback can raise while 7-Zip is still filling stdout.
+        finished.set()
+        if proc.poll() is None:
+            proc.kill()
         proc.stdout.close()
+        proc.wait()
+        if watcher is not None:
+            watcher.join()
     return proc.returncode, buffer.decode("utf-8", "replace"), stopped.is_set()
 
 
@@ -484,35 +490,8 @@ def _first_data_error_line(text):
     return None
 
 
-def _name_in_text(basename, text):
-    """True when the volume basename appears as a standalone filename
-    token in the text (so 'src/Game.7z.002.bin' does not match
-    'Game.7z.002')."""
-    pattern = r"(?<![\w.\-])" + re.escape(basename) + r"(?![\w.\-])"
-    return re.search(pattern, text, re.IGNORECASE) is not None
-
-
-def _classify_tool_failure(text, volume_basenames, next_missing_name,
-                           sizes_verified, scrub=()):
-    """Map a failed ``7z t`` run to an evidence-based outcome.
-
-    ``volume_basenames``: every volume basename of the set.
-    ``next_missing_name``: the conventional name of the volume after the
-    highest supplied number, or None when the set has no numbering.
-    ``sizes_verified``: True when every supplied volume was present with a
-    known size that matched - which rules out truncation and makes a
-    premature end attributable to a missing volume. ``scrub``: path
-    replacements applied to quoted tool lines.
-
-    Returns (outcome, focus_basenames, notes). ``focus`` holds the
-    basenames the outcome is about: the damaged volume(s) for DAMAGED, the
-    missing volume name(s) for MISSING, empty otherwise. Attribution
-    rules: damage is pinned on a volume only when the tool's error line
-    names that volume's basename; a member-level CRC error never is - it
-    only proves some volume in the set is damaged. The entry volume is
-    never blamed merely for being the entry point (7-Zip reports several
-    failure kinds against whatever file it was asked to open).
-    """
+def _classify_tool_failure(text, volume_basenames):
+    """Report set-level errors without treating member names as volumes."""
     notes = []
     if _PASSWORD_RE.search(text):
         return Outcome.PASSWORD_REQUIRED, (), notes
@@ -522,15 +501,8 @@ def _classify_tool_failure(text, volume_basenames, next_missing_name,
         return Outcome.AMBIGUOUS, (), notes
 
     if _UNEXPECTED_END_RE.search(text):
-        if next_missing_name and sizes_verified:
-            notes.append("7-Zip reached the end of the supplied volumes "
-                         "before the archive's end marker, and every "
-                         "supplied volume matched its known size, so the "
-                         "next volume is missing.")
-            return Outcome.MISSING, (next_missing_name,), notes
-        notes.append("7-Zip reached the end of the archive data prematurely: "
-                     "the set is truncated or a volume is missing; the "
-                     "volume at fault could not be identified.")
+        notes.append("7-Zip reached the end of the archive unexpectedly. "
+                     "Corruption, truncation and a missing part can look alike.")
         return Outcome.AMBIGUOUS, (), notes
 
     if _CANNOT_OPEN_RE.search(text):
@@ -539,31 +511,17 @@ def _classify_tool_failure(text, volume_basenames, next_missing_name,
                      "cannot be distinguished from the tool's output.")
         return Outcome.UNSUPPORTED, (), notes
 
-    if _NO_SUCH_FILE_RE.search(text):
-        for name in volume_basenames:
-            if _name_in_text(name, text):
-                notes.append(f"7-Zip could not open {name!r}: the file "
-                             "disappeared or cannot be read.")
-                return Outcome.MISSING, (name,), notes
-
-    named = []
-    for line in text.splitlines():
-        if not _DATA_ERROR_RE.search(line):
-            continue
-        for name in volume_basenames:
-            if name not in named and _name_in_text(name, line):
-                named.append(name)
-    if named:
-        notes.append("7-Zip reported a data error naming this volume.")
-        return Outcome.DAMAGED, tuple(named), notes
-
-    error_line = _first_data_error_line(text)
-    if error_line:
-        notes.append(f"7-Zip reported data errors (e.g. "
-                     f"{_quoted(error_line, scrub)!r}) but did not identify "
-                     "which volume is damaged: the name in the error is an "
-                     "archived member, and its data may span volumes.")
+    if _DATA_ERROR_RE.search(text):
+        notes.append("7-Zip reported a data error but did not identify which "
+                     "volume failed. A member can span several volumes.")
         return Outcome.AMBIGUOUS, (), notes
+
+    # Only accept the filename directly following a missing-file diagnostic.
+    # Other lines can include the entry point or unrelated archive members.
+    lines = text.splitlines()
+    for line, following in zip(lines, lines[1:]):
+        if _NO_SUCH_FILE_RE.search(line) and following.strip() in volume_basenames:
+            return Outcome.MISSING, (following.strip(),), notes
 
     notes.append("7-Zip failed with an unrecognized error; the set was not "
                  "verified.")
@@ -643,18 +601,17 @@ class VerificationResult:
 
 def _natural_key(name):
     """Sort key ordering embedded numbers by value (part2 before part03)."""
-    return [int(token) if token.isdigit() else token.lower()
-            for token in re.split(r"(\d+)", name)]
+    return [(len(token.lstrip("0")), token.lstrip("0")) if i % 2 else token.lower()
+            for i, token in enumerate(re.split(r"([0-9]+)", name))]
 
 
 def _precheck(archive_set):
     """Existence, size and numbering evidence for one set, before any tool
-    run. Returns (missing_basenames, size_mismatches, sizes_verified,
+    run. Returns (missing_basenames, size_mismatches,
     entry, unsafe_names); ``entry`` is (basename, path) of the volume to
     test, or None when no testable entry volume is present."""
     missing = []
     mismatches = []       # (basename, expected, found)
-    sizes_verified = True
     unsafe = []
 
     # Numbering gaps over everything the caller said belongs to the set:
@@ -675,15 +632,11 @@ def _precheck(archive_set):
         if not vol.on_disk:
             if vol.filename not in missing:
                 missing.append(vol.filename)
-            sizes_verified = False
             continue
         if "*" in vol.filename or "?" in vol.filename:
             unsafe.append(vol.filename)
-        if vol.known_size is None:
-            sizes_verified = False
-        elif vol.found_size != vol.known_size:
+        if vol.known_size is not None and vol.found_size != vol.known_size:
             mismatches.append((vol.filename, vol.known_size, vol.found_size))
-            sizes_verified = False
     missing.sort(key=_natural_key)
 
     entry = None
@@ -696,12 +649,11 @@ def _precheck(archive_set):
             if vol.on_disk:
                 entry = (vol.filename, vol.path)
                 break
-    return missing, mismatches, sizes_verified, entry, unsafe
+    return missing, mismatches, entry, unsafe
 
 
 def verify_archive_files(volumes: Iterable[VolumeInput],
                          seven_zip: Optional[str], *,
-                         password: Optional[str] = None,
                          on_progress: Optional[Callable[[int], None]] = None,
                          on_set_start: Optional[Callable[[str, str], None]] = None,
                          should_stop: Optional[Callable[[], bool]] = None
@@ -726,11 +678,9 @@ def verify_archive_files(volumes: Iterable[VolumeInput],
        ``on_set_start(base, entry_basename)``, and ``should_stop`` killing
        the subprocess and cancelling the remaining sets.
 
-    ``password`` (optional) is passed to 7-Zip for encrypted archives; a
-    missing or wrong password yields PASSWORD_REQUIRED, never a hang.
+    Passwords are never accepted. Encrypted data yields PASSWORD_REQUIRED.
 
-    A VERIFIED outcome proves: every supplied volume was present with the
-    expected size where one was known, and 7-Zip read the entire set and
+    VERIFIED means 7-Zip read the archive and
     every archived member's checksum passed. It cannot prove that size
     metadata was honest for volumes whose size was unknown, that
     extraction will succeed for reasons unrelated to integrity (disk
@@ -784,7 +734,7 @@ def verify_archive_files(volumes: Iterable[VolumeInput],
                 "Verification was cancelled before this set was tested."))
             continue
 
-        missing, mismatches, sizes_verified, entry, unsafe = \
+        missing, mismatches, entry, unsafe = \
             _precheck(archive_set)
         duplicates = _conflicting_names(archive_set.volumes)
         supplied_twice = sorted({
@@ -868,7 +818,7 @@ def verify_archive_files(volumes: Iterable[VolumeInput],
         # options and @list files cannot be injected, and prompts are
         # impossible (stdin is closed, -p is always present).
         cmd = [tool, "t", "-y", "-bsp1", "-bso0", "-sccUTF-8",
-               ("-p" + password) if password is not None else "-p",
+               "-p",
                entry[1]]
         try:
             returncode, output, stopped = _run_tool(
@@ -916,26 +866,10 @@ def verify_archive_files(volumes: Iterable[VolumeInput],
         # diagnostics never expose paths.
         scrub = [(vol.path, vol.filename) for vol in archive_set.volumes]
         scrub.append((archive_set.folder + os.sep, ""))
-        next_missing = None
-        numbers = archive_set.numbers()
-        if numbers and archive_set.kind is not SequenceKind.STANDALONE:
-            next_missing = _synth_name(archive_set, numbers[-1] + 1)
-        outcome, focus, tool_notes = _classify_tool_failure(
-            output, volume_basenames, next_missing, sizes_verified, scrub)
+        outcome, focus, tool_notes = _classify_tool_failure(output, volume_basenames)
         notes = notes + tool_notes
 
-        if outcome is Outcome.DAMAGED:
-            damaged = list(focus)
-            for name, _expected, _found in mismatches:
-                if name not in damaged:
-                    damaged.append(name)
-            results.append(_result(
-                archive_set, entry_name, Outcome.DAMAGED,
-                "Confirmed damage in " + ", ".join(damaged) + ". Only these "
-                "files are identified clearly enough for a selective "
-                "redownload.",
-                damaged_volumes=damaged, duplicates=duplicates, notes=notes))
-        elif outcome is Outcome.MISSING:
+        if outcome is Outcome.MISSING:
             results.append(_result(
                 archive_set, entry_name, Outcome.MISSING,
                 "7-Zip could not complete the test: volume(s) "

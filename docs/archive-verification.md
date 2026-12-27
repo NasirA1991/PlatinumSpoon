@@ -10,7 +10,7 @@ next consumer; this file is the integration contract.
 
 - `analyze_filenames(files)` — *before downloading*: group the queued
   filenames into multipart sets and report missing volume numbers. Pure
-  name analysis, no disk access.
+  name analysis, no disk access. Volume numbers must be positive and at most 16 digits.
 - `verify_archive_files(volumes, seven_zip, ...)` — *after downloading*:
   check completed local files (existence, known sizes), then run one
   `7z t` per archive set through the caller-supplied 7-Zip. Never
@@ -38,7 +38,6 @@ for s in analysis.sets:
 result = verify_archive_files(
     [VolumeInput(t.filepath, t.expected_size) for t in tasks],
     seven_zip,                        # e.g. _find_extractor()[2]
-    password=None,                    # set after asking the user
     on_progress=lambda pct: ...,      # overall 0..100 int
     on_set_start=lambda base, entry: ...,
     should_stop=lambda: cancel_flag,
@@ -57,11 +56,11 @@ URLs appear in any result, message or note.
 
 | Outcome | Meaning | Suggest redownload of |
 | --- | --- | --- |
-| `VERIFIED` | all volumes present, sizes matched where known, 7-Zip read the whole set and every checksum passed | — |
+| `VERIFIED` | 7-Zip tested the archive successfully. Check notes for stale size metadata. | — |
 | `MISSING` | `missing_volumes` are absent (not on disk, gap in numbering, or proved by the tool) | the missing ones (queue them) |
-| `DAMAGED` | `damaged_volumes` are clearly identified (size mismatch, or tool error naming that volume) | `damaged_volumes` only, **after user confirmation** |
+| `DAMAGED` | `damaged_volumes` are clearly identified (size mismatch without a passing archive test) | `damaged_volumes` only, **after user confirmation** |
 | `AMBIGUOUS` | the set failed but the damaged volume could not be identified | nothing selective — re-verify or redownload the whole set |
-| `PASSWORD_REQUIRED` | encrypted; run again with `password=` after asking the user | — |
+| `PASSWORD_REQUIRED` | encrypted archive requires a separate password-aware tool | — |
 | `UNSUPPORTED` | 7-Zip could not open it (unknown/unsupported format, or a damaged entry header — indistinguishable) | nothing automatic |
 | `TOOL_UNAVAILABLE` | no usable 7-Zip executable was supplied | — |
 | `CANCELLED` | `should_stop` fired; nothing was concluded | — |
@@ -74,18 +73,15 @@ different-but-valid archive was not substituted upstream.
 
 ## Evidence rules (why a volume is never blamed without evidence)
 
-- A **member-level CRC error** ("CRC Failed : src/file.bin") proves some
-  volume in the set is damaged, never which one → `AMBIGUOUS`. The engine
-  deliberately does **not** assume the first volume is corrupt.
-- A tool error that **names a set volume's basename** → `DAMAGED` for it.
+- A **member-level CRC error** is ambiguous even when the archived
+  member has exactly the same name as a volume. Its data can span files.
 - A **known-size mismatch** on one file → clearly identified damage for
   that file, even when the tool's failure is set-level; if the tool then
   *passes*, the verdict is `VERIFIED` with a "recorded size may be stale"
   note instead.
-- **"Unexpected end of archive"** with every supplied size known and
-  matching → the next volume (conventional name synthesized) is
-  `MISSING`; with unknown sizes the same output honestly stays
-  `AMBIGUOUS` (a truncated last volume looks the same).
+- **Unexpected end of archive** stays ambiguous even if sizes match.
+  Same-size corruption can resemble a missing tail. Only a known gap,
+  an absent file or explicit missing-file evidence justifies `MISSING`.
 - **"Cannot open the file as archive"** → `UNSUPPORTED`, with a note that
   a damaged entry header is indistinguishable from an unsupported format.
   The entry volume is never blamed for this.
@@ -103,10 +99,8 @@ different-but-valid archive was not substituted upstream.
   in platinumspoon.py). The engine never searches for or launches anything
   else. With no tool, sizes are still checked and remaining sets return
   `TOOL_UNAVAILABLE`.
-- **Prompts are impossible**: the engine closes stdin and always passes
-  `-p` (empty when no password is given), so an encrypted archive yields
-  `PASSWORD_REQUIRED` instead of a hang or a false pass. Ask the user and
-  re-run with `password=...`.
+- The engine closes stdin and passes a bare `-p`. It accepts no password
+  argument and reports encrypted archives as `PASSWORD_REQUIRED`.
 - **Progress**: `on_progress` receives the overall percentage (0..100),
   `on_set_start(base, entry_basename)` fires once per set before testing.
 - **Redownload**: only `damaged_volumes` (and queued `missing_volumes`)

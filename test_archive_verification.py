@@ -8,6 +8,9 @@ mutation) with an intentionally unusable tool path.
 """
 import os
 import tempfile
+import subprocess
+import sys
+from unittest.mock import patch
 
 import archive_verification as AV
 
@@ -125,10 +128,8 @@ def test_analyze_large_numbers_are_safe():
 # Tool-output classification against canned 7-Zip texts
 # ---------------------------------------------------------------------------
 
-def _classify(text, volumes=("Set.7z.001", "Set.7z.002", "Set.7z.003"),
-              next_missing="Set.7z.004", sizes_verified=True):
-    return AV._classify_tool_failure(text, list(volumes), next_missing,
-                                     sizes_verified)
+def _classify(text, volumes=("Set.7z.001", "Set.7z.002", "Set.7z.003")):
+    return AV._classify_tool_failure(text, list(volumes))
 
 
 def test_classify_password_required():
@@ -141,20 +142,15 @@ def test_classify_password_required():
     assert outcome is AV.Outcome.PASSWORD_REQUIRED
 
 
-def test_classify_unexpected_end_distinguishes_missing_tail():
+def test_classify_unexpected_end_is_ambiguous():
     text = ("ERROR: Set.7z.001\nSet.7z\n"
             "Open ERROR: Cannot open the file as [7z] archive\n"
             "ERRORS:\nUnexpected end of archive\n")
-    outcome, focus, notes = _classify(text, sizes_verified=True)
-    assert outcome is AV.Outcome.MISSING and focus == ("Set.7z.004",)
-    # Without verified sizes a truncated last volume looks the same, so the
-    # failure stays ambiguous instead of inventing a missing volume.
-    outcome, focus, notes = _classify(text, sizes_verified=False)
+    outcome, focus, notes = _classify(text)
     assert outcome is AV.Outcome.AMBIGUOUS and focus == ()
     # A standalone archive has no "next volume" to synthesize.
     outcome, focus, _ = _classify("ERRORS:\nUnexpected end of data\n",
-                                 volumes=("One.zip",),
-                                 next_missing=None, sizes_verified=True)
+                                 volumes=("One.zip",))
     assert outcome is AV.Outcome.AMBIGUOUS and focus == ()
 
 
@@ -168,11 +164,11 @@ def test_classify_cannot_open_is_unsupported_not_damage():
     assert any("cannot be distinguished" in n for n in notes)
 
 
-def test_classify_volume_named_error_is_damage_member_named_is_not():
+def test_classify_data_errors_do_not_identify_volumes():
     volumes = ("Game.7z.001", "Game.7z.002", "Game.7z.003")
     outcome, focus, _ = _classify(
         "ERROR: Data error in Game.7z.002\n", volumes=volumes)
-    assert outcome is AV.Outcome.DAMAGED and focus == ("Game.7z.002",)
+    assert outcome is AV.Outcome.AMBIGUOUS and focus == ()
     # A member-level CRC error never identifies the damaged volume, and a
     # member whose name merely contains a volume basename is not that volume.
     outcome, focus, notes = _classify(
@@ -188,7 +184,7 @@ def test_classify_missing_entry_file():
     outcome, focus, _ = _classify(
         "ERROR: errno=2 : No such file or directory\nNoSuch.7z\n"
         "System ERROR:\nerrno=2 : No such file or directory\n",
-        volumes=("NoSuch.7z",), next_missing=None)
+        volumes=("NoSuch.7z",))
     assert outcome is AV.Outcome.MISSING and focus == ("NoSuch.7z",)
 
 
@@ -221,6 +217,52 @@ def _verify(paths, sizes=None, seven_zip=NOT_A_TOOL, **kwargs):
 def _one(result):
     assert len(result.sets) == 1, result.sets
     return result.sets[0]
+
+
+def test_implausible_suffixes_are_ignored():
+    for digits in ("000", "0" * 5000 + "1", "9" * 5000):
+        for name in ("Game.7z." + digits, "Game.part" + digits + ".rar"):
+            report = AV.analyze_filenames([AV.QueuedFile("", name)])
+            assert report.ignored == (name,) and not report.sets
+
+
+def test_public_verification_does_not_blame_members_or_infer_tail():
+    with tempfile.TemporaryDirectory() as d:
+        names = ["Game.7z.001", "Game.7z.002"]
+        paths = [os.path.join(d, name) for name in names]
+        for path in paths:
+            with open(path, "wb") as stream:
+                stream.write(b"x")
+        for text in ("ERROR: CRC Failed : src/Game.7z.002",
+                     "ERROR: CRC Failed : Game.7z.002", "Unexpected end of archive"):
+            with patch.object(AV, "_run_tool", return_value=(2, text, False)) as run:
+                result = _one(_verify(paths, dict.fromkeys(names, 1), sys.executable))
+                assert result.outcome is AV.Outcome.AMBIGUOUS
+                assert not result.missing_volumes and not result.damaged_volumes
+                assert [arg for arg in run.call_args.args[0] if arg.startswith("-p")] == ["-p"]
+                mismatch = _one(_verify(paths, {names[1]: 2}, sys.executable))
+                assert mismatch.damaged_volumes == (names[1],)
+
+
+def test_progress_exception_reaps_writer():
+    cmd = [sys.executable, "-c", "import sys; print('12%', flush=True); sys.stdout.write('x'*2000000)"]
+    def fail(percent):
+        raise RuntimeError("stop progress")
+    real = subprocess.Popen
+    with patch.object(AV.subprocess, "Popen") as launch:
+        children = []
+        def spawn(*args, **kwargs):
+            child = real(*args, **kwargs)
+            children.append(child)
+            return child
+        launch.side_effect = spawn
+        try:
+            AV._run_tool(cmd, fail, None)
+        except RuntimeError as exc:
+            assert str(exc) == "stop progress"
+        else:
+            raise AssertionError("progress exception swallowed")
+        assert children[0].returncode is not None and children[0].stdout.closed
 
 
 def test_verify_reports_missing_files_without_a_tool():
