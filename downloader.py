@@ -91,6 +91,16 @@ class DownloadManager:
         offset = os.path.getsize(task.filepath)
         if offset:
             headers["Range"] = f"bytes={offset}-"
+        # Best-effort size probe before the transfer. Failures are ignored so
+        # hosts that reject HEAD still download; the GET path remains the
+        # authoritative error/redirect report.
+        try:
+            with contextlib.closing(request_with_safe_redirects(
+                    self.dl_session, "HEAD", url, headers=headers,
+                    cookies=cookies, timeout=10)):
+                pass
+        except Exception:
+            pass
         with contextlib.closing(self._get_following_safe_redirects(
                 url, headers=headers, cookies=cookies)) as response:
             if (response.status_code == 416 and offset and
