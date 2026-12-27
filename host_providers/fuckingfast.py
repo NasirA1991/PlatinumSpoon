@@ -11,7 +11,7 @@ import logging
 import urllib.parse
 
 from .browser_adapter import resolve_with_browser
-from .types import ResolutionKind, TransferMode
+from .types import ResolutionKind, TransferMode, TransientProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -86,13 +86,16 @@ async def _click_download(session, link):
 async def resolve_fuckingfast(session, link):
     """Resolve one FuckingFast page through the shared browser session."""
     await session.open(link)
-    file_id = link.split("/")[-1].split("#")[0]
+    # Query parameters and filename fragments can themselves contain slashes.
+    # Only the final path component belongs in the legacy form endpoint.
+    parsed = urllib.parse.urlsplit(link)
+    file_id = parsed.path.rstrip("/").rsplit("/", 1)[-1]
     # A #fragment in HX-Current-URL/Referer makes the host's /go verification
     # reject the request (403); strip it for the POST headers.
     base_url = link.split("#")[0]
     has_button = await session.evaluate(
         "JSON.stringify(!!document.querySelector('a[hx-post*=\"/go\"]'))")
-    if has_button == "true":
+    if has_button == "true" or has_button is True:
         return await _click_download(session, link)
     challenge_state = await session.evaluate(
         "JSON.stringify({token:window.turnstileToken||"
@@ -166,10 +169,14 @@ async def resolve_fuckingfast(session, link):
                 "wasn't completed.")
         await session.hide()
 
+    if not file_id or file_id in (".", ".."):
+        raise TransientProviderError("FuckingFast could not identify the file. Check the file page link.")
+    file_id = urllib.parse.quote(file_id, safe="%")
+    header_url = json.dumps(base_url)
     fetch_js = (
         "(async()=>{const r=await fetch('/f/" + file_id + "/go',"
         "{method:'POST',headers:{'HX-Request':'true','HX-Target':'',"
-        "'HX-Current-URL':'" + base_url + "','Referer':'" + base_url + "'},"
+        "'HX-Current-URL':" + header_url + ",'Referer':" + header_url + "},"
         "body:new URLSearchParams({'cf-turnstile-response':window.turnstileToken||"
         "document.querySelector('[name=\"cf-turnstile-response\"]')?.value||''})});"
         "const h=r.headers.get('Hx-Redirect')||r.headers.get('hx-redirect');"
@@ -178,7 +185,7 @@ async def resolve_fuckingfast(session, link):
         "bodyLen:t.length,bodyHead:t.substring(0,200)});})()"
     )
 
-    raw = await session.evaluate(fetch_js, await_promise=True)
+    raw = await session.evaluate(fetch_js, await_promise=True, timeout=30)
 
     if isinstance(raw, dict):
         result = raw
@@ -197,9 +204,11 @@ async def resolve_fuckingfast(session, link):
         status, bool(direct_url), len(result.get("bodyHead", "")),
     )
     if status != 200 or not direct_url:
-        raise RuntimeError(
-            f"Could not resolve direct link. POST /go returned HTTP {status}.")
-    return direct_url
+        if type(status) is int and 100 <= status <= 599:
+            raise TransientProviderError(
+                f"FuckingFast returned HTTP {status} without a download link.")
+        raise TransientProviderError("FuckingFast did not return a download link.")
+    return urllib.parse.urljoin(link, direct_url)
 
 
 class FuckingFastProvider:

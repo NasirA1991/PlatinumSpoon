@@ -9,7 +9,7 @@ migration stage switches them:
     needs_resolution, needs_form_resolution, download_resolved_directly,
     filename_from_link, filename_from_content_disposition,
     parse_countdown, resolve_form_link, ResolveError,
-    RESOLVER_HOSTS, FORM_HOSTS, DIRECT_AFTER_SOLVE_HOSTS.
+    source_label, RESOLVER_HOSTS, FORM_HOSTS, DIRECT_AFTER_SOLVE_HOSTS.
 
 The host tuples are no longer independent lists: they are derived from the
 frozen default registry's provider metadata (resolution_kind /
@@ -31,6 +31,14 @@ from host_providers.naming import (filename_from_content_disposition,
 from host_providers.types import ResolutionKind, TransferMode, UnsupportedLink
 
 _REGISTRY = default_registry()
+
+_SOURCE_LABELS = {
+    "fuckingfast": "FuckingFast",
+    "datanodes": "DataNodes",
+    "filekeeper": "FileKeeper",
+    "bzzhr": "BZZHR",
+    "direct": "Direct",
+}
 
 
 def _provider_or_none(link):
@@ -87,3 +95,11 @@ def needs_form_resolution(link):
     """True if the link's host needs resolve_form_link before downloading."""
     provider = _provider_or_none(link)
     return provider is not None and provider.resolution_kind is ResolutionKind.FORM
+
+
+def source_label(link):
+    """Human-readable source label for a link, derived from the registry."""
+    provider = _provider_or_none(link)
+    if provider is None:
+        return "Unknown"
+    return _SOURCE_LABELS.get(provider.name, provider.name.replace("_", " ").title())

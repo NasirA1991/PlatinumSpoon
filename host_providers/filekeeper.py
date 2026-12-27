@@ -6,6 +6,7 @@ worker stop predicate before submitting a form, even with no countdown.
 import html
 import http.cookiejar
 import re
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -131,9 +132,21 @@ class FileKeeperProvider:
         except ResolveError as exc:
             context.check_cancelled()
             raise FileUnavailable(str(exc)) from None
-        except Exception:
+        except Exception as exc:
             context.check_cancelled()
-            raise TransientProviderError("FileKeeper could not resolve the download link.") from None
+            # Network exceptions can include private URLs. Report only the failure type.
+            reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            if isinstance(exc, urllib.error.HTTPError):
+                message = f"FileKeeper returned HTTP {exc.code} while opening the file page."
+            elif isinstance(reason, ssl.SSLCertVerificationError):
+                message = "FileKeeper certificate verification failed. Check the system clock and trusted certificates."
+            elif isinstance(reason, TimeoutError):
+                message = "The connection to FileKeeper timed out."
+            elif isinstance(exc, urllib.error.URLError):
+                message = "Could not connect to FileKeeper. Check your network connection."
+            else:
+                message = "FileKeeper could not resolve the download link."
+            raise TransientProviderError(message) from None
 
 
 FILEKEEPER = FileKeeperProvider()

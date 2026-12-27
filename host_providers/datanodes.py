@@ -10,13 +10,13 @@ import json
 import logging
 
 from .browser_adapter import resolve_with_browser
-from .types import ResolutionKind, TransferMode
+from .types import ProviderTimeout, ResolutionKind, TransferMode
 
 logger = logging.getLogger(__name__)
 
 
-#   step 1  "Continue to Download" (#method_free, enabled after a short
-#           "Preparing File" animation) -> form POST op=download1
+#   step 1  "Continue to Download" or the shorter "Continue" on the
+#           "Your download is ready" page -> form POST op=download1
 #   step 2  Turnstile widget; the button only renders once it passes:
 #           "Free Download" -> countdown ("Ready in Ns") -> "Start Download"
 #           -> fetch POST op=download2 answering JSON {url}
@@ -49,13 +49,25 @@ _DATANODES_STEP_JS = """
             return {url: links[0]};
         }
         const hasCaptcha = !!document.querySelector('.cf-turnstile, iframe[src*="turnstile"]');
-        const btns = Array.from(document.querySelectorAll('button, input[type="submit"]'));
+        const btns = document.querySelectorAll('button, input[type="submit"], input[type="button"], a[href]');
+        const isReadyPage = /your download is ready/i.test(document.body.innerText)
+            && /press continue below/i.test(document.body.innerText);
+        let waiting = null;
         for (const b of btns) {
             // First line only: the buttons carry a subtitle ("Standard speed").
             const txt = (b.innerText || b.value || '').trim().split('\\n')[0].trim();
-            if (!/^(Continue to Download|Free Download|Start Download)/i.test(txt)) continue;
-            // Disabled while "Preparing File" runs; give a click 5 s to take effect.
-            if (b.disabled || !b.offsetParent || Date.now() - (+b.dataset.dnClicked || 0) < 5000) {
+            const shortContinue = isReadyPage && /^Continue[ ]*[→➜➝›»]?$/i.test(txt);
+            if (!shortContinue && !/^(Continue to Download|Free Download|Start Download)/i.test(txt)) continue;
+            if (b.tagName === 'A' && (!shortContinue || b.origin !== location.origin)) continue;
+            if (shortContinue && b.form && new URL(b.formAction || b.form.action).origin !== location.origin) continue;
+            // Earlier steps can remain in the DOM after the next control appears.
+            if (!b.getClientRects().length || getComputedStyle(b).visibility !== 'visible') continue;
+            if (b.matches(':disabled, [aria-disabled="true"]') || b.closest('[inert]')) {
+                waiting = waiting || txt;
+                continue;
+            }
+            // Give a click five seconds to take effect before another attempt.
+            if (Date.now() - (+b.dataset.dnClicked || 0) < 5000) {
                 return {waiting: txt, hasCaptcha};
             }
             b.dataset.dnClicked = Date.now();
@@ -63,7 +75,7 @@ _DATANODES_STEP_JS = """
             b.click();
             return {clicked: txt, hasCaptcha};
         }
-        return {hasCaptcha};
+        return {waiting, hasCaptcha};
     })())
 """
 
@@ -80,32 +92,47 @@ async def resolve_datanodes(session, link):
             direct_url = url
             logger.info("DataNodes: captured direct URL via CDP network")
 
-    await session.listen_response_urls(on_response_url)
+    try:
+        await asyncio.wait_for(session.listen_response_urls(on_response_url), timeout=8)
+    except asyncio.TimeoutError:
+        raise ProviderTimeout("DataNodes browser did not respond. Restart the browser and retry.") from None
 
     logger.info("DataNodes: working through download steps...")
     # Turnstile gets reveal_after seconds to pass on its own, then the window
     # is shown and the user gets USER_SOLVE_TIME more to complete it.
     reveal_after = max(10, session.token_timeout)
     captcha_timeout = reveal_after + session.user_solve_time
-    # Step 1 animation (~10 s) + Turnstile + countdown (~10 s) + POST;
-    # extended below if the user is asked to solve the check.
+    # Initial page deadline. Once shown, use the separate user deadline.
     deadline = (
         asyncio.get_running_loop().time()
         + max(30, session.token_timeout + 15) + 45)
-    captcha_since = None
+    last_step = None
+    last_change = asyncio.get_running_loop().time()
+    prompted_at = None
+    failures = 0
     state = {}
     while not direct_url:
         if session.stop_requested:
             raise RuntimeError(
                 "Solver stopped while waiting for DataNodes download link.")
         now = asyncio.get_running_loop().time()
-        if now > deadline:
-            break
+        if now > deadline and prompted_at is None:
+            raise ProviderTimeout("DataNodes did not finish preparing the download. Retry later.")
         await asyncio.sleep(1)
         try:
-            state = json.loads(await session.evaluate(_DATANODES_STEP_JS)) or {}
+            state = json.loads(await session.evaluate(_DATANODES_STEP_JS, timeout=5))
+            if not isinstance(state, dict):
+                raise ValueError("No page state")
+            failures = 0
         except Exception:
-            # Mid-navigation (step 1 submits a form); try again next tick.
+            # A form navigation briefly invalidates the page. A dead tab must
+            # not hold the shared browser lock indefinitely.
+            if direct_url:
+                break
+            failures += 1
+            if failures >= 5:
+                raise ProviderTimeout("DataNodes stopped responding in the browser. "
+                                      "Retry with Show the CAPTCHA browser window enabled.") from None
             continue
 
         if state.get("url"):
@@ -115,27 +142,25 @@ async def resolve_datanodes(session, link):
         if state.get("clicked"):
             logger.info("DataNodes: clicked '%s'", state["clicked"])
 
-        # Turnstile showing with no download button yet means it hasn't passed.
-        if state.get("hasCaptcha") and not (
-                state.get("clicked") or state.get("waiting")):
-            captcha_since = captcha_since or now
-            if now - captcha_since > reveal_after and not session.revealed:
-                await session.reveal()
-                deadline += session.user_solve_time
-            if now - captcha_since > captcha_timeout:
+        # A disabled button can coexist with a challenge. Repeated clicks
+        # on the same control are not progress. A changed page can also lack
+        # the expected markers, so surface a stalled page for user inspection.
+        step = state.get("clicked") or state.get("waiting")
+        if step != last_step:
+            last_change = now
+            last_step = step
+        delay = reveal_after if state.get("hasCaptcha") else max(15, reveal_after)
+        if prompted_at is None and now - last_change >= delay:
+            await session.reveal()
+            prompted_at = asyncio.get_running_loop().time()
+        if prompted_at is not None and now - prompted_at > session.user_solve_time:
+            if state.get("hasCaptcha"):
                 raise RuntimeError(
                     f"DataNodes Turnstile was not completed after "
                     f"{int(captcha_timeout)} seconds. Your IP may be flagged, or the "
                     "check in the browser window wasn't completed.")
-        else:
-            captcha_since = None
-            await session.hide()  # passed (no-op if it was never shown)
-
-    if not direct_url:
-        raise RuntimeError(
-            "DataNodes did not produce a direct download link "
-            f"(last step seen: {state.get('clicked') or state.get('waiting') or 'no download button'}). "
-            "The page layout may have changed.")
+            raise ProviderTimeout("DataNodes did not advance in the browser. "
+                                  "Check the file page and retry.")
 
     return direct_url
 

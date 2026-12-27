@@ -16,6 +16,8 @@ import urllib.error
 import urllib.parse
 from pathlib import Path
 from collections import deque
+from packaged_tls import configure_packaged_tls
+configure_packaged_tls()
 
 # Existing SilverSpoon users keep their queue/settings after the rename: copy
 # the legacy files once when the new-location file does not exist yet.
@@ -289,6 +291,7 @@ class ScheduleDot(QWidget):
 SIZE_UNIT_CHOICES = ("Auto", "KB", "MB", "GB", "TB")
 _SIZE_FACTORS = {"KB": 1024, "MB": 1024 ** 2, "GB": 1024 ** 3, "TB": 1024 ** 4}
 ADDED_COL = 7
+SOURCE_COL = 8
 
 
 def format_size_pair(done_bytes, total_bytes, unit="MB"):
@@ -601,6 +604,7 @@ import datetime as _dt
 import scheduler as offpeak
 from ui_style import button_style
 from providers import filename_from_link, filename_from_content_disposition
+from providers import source_label
 from host_providers import (
     FileUnavailable, OperationCancelled, ProviderError, ProviderTimeout,
     ResolutionKind, TransferMode, TransientProviderError, UnsupportedLink,
@@ -1936,7 +1940,7 @@ class MainWindow(QMainWindow):
         self.arrange_actions = {}
         for arrange_mode in (
             "File Name", "Folder", "Status", "Progress", "Speed", "ETA",
-            "Size", "Added",
+            "Size", "Added", "Source",
         ):
             action = QAction(arrange_mode, self, checkable=True)
             action.triggered.connect(
@@ -2137,11 +2141,11 @@ class MainWindow(QMainWindow):
 
         # 2. MAIN QUEUE TREE
         self.tree = ReorderableTreeWidget()
-        self.tree.setColumnCount(8)
+        self.tree.setColumnCount(9)
         self.tree.setSortingEnabled(False)
         self.tree.setHeaderLabels([
             "Filename / Folder", "", "Status", "Progress", "Speed",
-            "ETA", "Size", "Added",
+            "ETA", "Size", "Added", "Source",
         ])
         self.size_unit = self.settings.get("size_unit", "MB")
         if self.size_unit not in SIZE_UNIT_CHOICES:
@@ -2161,11 +2165,12 @@ class MainWindow(QMainWindow):
         # section unstretched stops Size from ballooning when the window grows.
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col in range(1, 8):
+        for col in range(1, 9):
             self.tree.header().setSectionResizeMode(
                 col, QHeaderView.ResizeMode.Interactive)
         self.tree.setColumnWidth(1, 38)
         self.tree.setColumnWidth(7, 130)
+        self.tree.setColumnWidth(SOURCE_COL, 95)
 
         saved_widths = self.settings.get("column_widths", {})
         if saved_widths:
@@ -2183,6 +2188,7 @@ class MainWindow(QMainWindow):
             self.tree.setColumnWidth(7, 130)
 
         self.tree.header().moveSection(1, 0)
+        self.tree.header().moveSection(SOURCE_COL, 2)
         self.update_arrange_indicator()
 
         self.tree.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -2390,6 +2396,7 @@ class MainWindow(QMainWindow):
             5: "ETA",
             6: "Size",
             7: "Added",
+            8: "Source",
         }.get(logical_index)
         if mode:
             reversed_order = (
@@ -2424,6 +2431,7 @@ class MainWindow(QMainWindow):
             "ETA": 5,
             "Size": 6,
             "Added": 7,
+            "Source": 8,
         }.get(mode, 0)
         descending_modes = {"Progress", "Speed", "Size", "Added"}
         is_descending = mode in descending_modes
@@ -2485,6 +2493,8 @@ class MainWindow(QMainWindow):
             return (-int(task.total_bytes), name_key)
         if mode == "Added":
             return (-float(getattr(task, "added_at", 0) or 0), name_key)
+        if mode == "Source":
+            return (source_label(task.link).casefold(), name_key)
         return (name_key,)
 
     def _folder_arrange_key(self, folder_item, mode, item_to_task):
@@ -2522,6 +2532,11 @@ class MainWindow(QMainWindow):
         if mode == "Added":
             return (
                 -max(float(getattr(task, "added_at", 0) or 0) for task in folder_tasks),
+                folder_name,
+            )
+        if mode == "Source":
+            return (
+                min(source_label(task.link).casefold() for task in folder_tasks),
                 folder_name,
             )
         return (folder_name,)
@@ -2709,6 +2724,9 @@ class MainWindow(QMainWindow):
         child_item.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
         
         child_item.setText(0, task.filename)
+        label = source_label(task.link)
+        child_item.setText(SOURCE_COL, label)
+        child_item.setToolTip(SOURCE_COL, f"Source: {label}")
 
         check_state = Qt.CheckState.Checked if task.is_selected else Qt.CheckState.Unchecked
         child_item.setCheckState(1, check_state)
@@ -4091,6 +4109,10 @@ class MainWindow(QMainWindow):
             
             if task.tree_item.text(0) != task.filename:
                 task.tree_item.setText(0, task.filename)
+            label = source_label(task.link)
+            if task.tree_item.text(SOURCE_COL) != label:
+                task.tree_item.setText(SOURCE_COL, label)
+                task.tree_item.setToolTip(SOURCE_COL, f"Source: {label}")
             task.tree_item.setText(2, task.status)
             # Apply word wrap to the tooltip text to avoid very long horizontal lines
             if "Error" in task.status and task.error_message:
@@ -4141,6 +4163,7 @@ class MainWindow(QMainWindow):
             any_error = False
             any_downloading = False
             extracting_progress = []
+            task_sources = set()
 
             child_count = batch_item.childCount()
             if child_count == 0:
@@ -4150,6 +4173,7 @@ class MainWindow(QMainWindow):
                 child = batch_item.child(j)
                 task = next((t for t in self.tasks if t.tree_item == child), None)
                 if task:
+                    task_sources.add(source_label(task.link))
                     # Add task.total_bytes if it's available
                     if hasattr(task, 'total_bytes') and task.total_bytes > 0:
                         total_dl += getattr(task, 'downloaded_bytes', 0)
@@ -4229,6 +4253,12 @@ class MainWindow(QMainWindow):
             batch_item.setText(4, speed_str)
             batch_item.setText(5, eta_str)
             batch_item.setText(6, size_str)
+            if len(task_sources) == 1:
+                batch_item.setText(SOURCE_COL, next(iter(task_sources)))
+            elif task_sources:
+                batch_item.setText(SOURCE_COL, "Multiple")
+            else:
+                batch_item.setText(SOURCE_COL, "-")
             
             # Store the progress and status in the item's data for the custom delegate to paint
             batch_item.setData(0, Qt.ItemDataRole.UserRole, prog)
