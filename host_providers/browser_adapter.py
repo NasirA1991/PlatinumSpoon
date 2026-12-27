@@ -145,7 +145,8 @@ def request_with_safe_redirects(session, method, url, *, headers, cookies,
             response = session.head(current, **kwargs)
         else:
             response = session.get(current, stream=stream, **kwargs)
-        if getattr(response, "status_code", None) not in _REDIRECT_STATUSES:
+        status = getattr(response, "status_code", None)
+        if status not in _REDIRECT_STATUSES:
             return response
         location = _response_header(response, "location")
         if not location or not str(location).strip():
