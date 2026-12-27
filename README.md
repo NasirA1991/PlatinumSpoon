@@ -2,7 +2,7 @@
 
 # PlatinumSpoon
 
-PlatinumSpoon is a desktop download manager for Windows and Linux. Paste a list of links, choose a folder and download several files at once. You can pause and resume transfers, schedule a batch for later and unpack multipart archives when all the parts arrive.
+PlatinumSpoon is a desktop download manager for Windows, macOS and Linux. Paste a list of links, choose a folder and download several files at once. You can pause and resume transfers, schedule a batch for later and unpack multipart archives when all the parts arrive.
 
 **[Download the latest release](https://github.com/NasirA1991/PlatinumSpoon/releases/latest)** · [What’s different?](#what-platinumspoon-adds) · [First download](#quick-start) · [User guide](docs/usage.md) · [Troubleshooting](docs/usage.md#troubleshooting) · [What's new](CHANGELOG.md)
 
@@ -10,24 +10,29 @@ PlatinumSpoon is a desktop download manager for Windows and Linux. Paste a list 
 
 PlatinumSpoon builds on [SilverSpoon v1.6.0](https://github.com/billysams21/SilverSpoon/releases/tag/v1.6.0). Both support the same [file hosts](#supported-hosts), parallel downloads, scheduling and automatic extraction. Here’s what’s new in the fork.
 
+- **Native Mac builds.** Choose the [Apple Silicon or Intel download](#install) for your Mac.
 - **Ready-to-run Linux packages.** Choose an [AppImage, Flatpak, portable archive or AUR package](docs/usage.md#linux-installation-options).
 - **More ways to add links.** [Scan a web page](docs/usage.md#add-links) for downloads or drop a DLC container or HTML file onto the queue.
 - **Queue controls.** Drag rows to change the order, sort by size or speed, and copy resolved links for another downloader.
 - **Desktop integration.** Keep downloads running in the system tray, get desktop notifications or set the computer to shut down when the queue finishes.
 - **Lifetime statistics and backups.** See how much you’ve downloaded and [move your settings and totals](docs/usage.md#backups-and-local-data) to another computer.
-- **File protection in v1.7.2.** New downloads get a numbered name if a file already exists. If the progress record for a parallel download is damaged, the app stops and keeps the partial file.
+- **File protection.** New downloads get a numbered name if a file already exists. If the progress record for a parallel download is damaged, the app stops and keeps the partial file.
 
 ## Install
 
-Open **Assets** on the [release page](https://github.com/NasirA1991/PlatinumSpoon/releases/latest). The ready-to-run downloads are for 64-bit Intel and AMD computers and include Python, Chromium and 7-Zip.
+Choose your system below. The Windows, Mac and Linux bundles include Python, Chromium and 7-Zip. For other versions, open **Assets** on the [latest release](https://github.com/NasirA1991/PlatinumSpoon/releases/latest).
 
-| Your system | What to do |
-| --- | --- |
-| **Windows** | Download the file ending in **windows-x86_64.zip**. Choose **Extract All**, open the extracted folder and run **PlatinumSpoon.exe**. Keep the folder together. |
-| **Linux** | Download the **.AppImage**. In the file's properties, allow it to run as a program, then open it. |
-| **Arch Linux and derivatives** | Install [platinumspoon-bin](https://aur.archlinux.org/packages/platinumspoon-bin) from the AUR. With paru, run `paru -S platinumspoon-bin`. Launch **PlatinumSpoon** from the application menu. |
+| Your system | Download v1.8.0 | Installation |
+| --- | --- | --- |
+| Windows 64-bit | [Windows ZIP][win] | Choose **Extract All**, open the extracted folder and run **PlatinumSpoon.exe**. Keep the folder together. |
+| Mac with Apple Silicon | [DMG][arm-dmg] · [ZIP][arm-zip] | Open the DMG and drag **PlatinumSpoon** into **Applications**, or unzip the app and move it there. |
+| Mac with Intel processor | [DMG][intel-dmg] · [ZIP][intel-zip] | Follow the same steps using the Intel download. |
+| Linux x86-64 | [AppImage][linux] | In the file's properties, allow it to run as a program, then open it. [Flatpak and portable archive instructions](docs/usage.md#linux-installation-options) are also available. |
+| Arch Linux and derivatives | [platinumspoon-bin](https://aur.archlinux.org/packages/platinumspoon-bin) | Run `paru -S platinumspoon-bin` and launch **PlatinumSpoon** from the application menu. |
 
-Prefer [Flatpak or the portable Linux archive](docs/usage.md#linux-installation-options)? On macOS, [run from source](#build-from-source) or check the release assets for an optional Mac build. Mac packages are not notarized by Apple.
+**Which Mac do I have?** Open **Apple menu → About This Mac**. Choose Apple Silicon for an Apple M-series chip or Intel for an Intel processor.
+
+**Mac startup.** These builds are ad-hoc signed and have no Apple notarization. macOS may block first launch. Use the [published SHA-256 checksums][sums] to verify your download. You can also [run from source](#build-from-source).
 
 ## Quick start
 
@@ -57,3 +62,11 @@ Prefer [Flatpak or the portable Linux archive](docs/usage.md#linux-installation-
 Follow the [source setup instructions](CONTRIBUTING.md#run-from-source) for Linux, Windows or macOS. Developers can also find [test instructions](CONTRIBUTING.md#test-your-changes), [packaging details](packaging/README.md) and [release instructions](MAINTAINING.md#releasing).
 
 PlatinumSpoon is an independent community fork of [SilverSpoon](https://github.com/billysams21/SilverSpoon) v1.6.0 by billysams21. It has no affiliation with the file hosts. [Contributors and upstream work](MAINTAINING.md#upstream-work-included-through-v171) · [GNU GPLv3](LICENSE)
+
+[win]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.0/PlatinumSpoon-1.8.0-windows-x86_64.zip
+[arm-dmg]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.0/PlatinumSpoon-1.8.0-macOS-arm64.dmg
+[arm-zip]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.0/PlatinumSpoon-1.8.0-macOS-arm64.zip
+[intel-dmg]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.0/PlatinumSpoon-1.8.0-macOS-x86_64.dmg
+[intel-zip]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.0/PlatinumSpoon-1.8.0-macOS-x86_64.zip
+[linux]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.0/PlatinumSpoon-1.8.0-x86_64.AppImage
+[sums]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.0/SHA256SUMS

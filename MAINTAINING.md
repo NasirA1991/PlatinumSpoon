@@ -90,7 +90,9 @@ conflicts carefully, run the tests, and update `CHANGELOG.md`.
 
 1. Update the version in `platinumspoon.py`, the metainfo release and the
    fallback `pkgver` in `packaging/aur/platinumspoon-git/PKGBUILD.in`.
-2. Add the matching section to `CHANGELOG.md`.
+2. Add the matching section to `CHANGELOG.md`. After publishing, refresh the
+   versioned download table and reference links in `README.md` and confirm
+   every link matches an uploaded asset for that version.
 3. Run `python scripts/check_versions.py` and
    `python scripts/release_notes.py <version>`.
 4. Run the [test suite](CONTRIBUTING.md#test-your-changes), commit and push `main`.
