@@ -800,7 +800,15 @@ Rollback per stage — no stage changes serialized formats, so every rollback is
 - **AppImage / Flatpak:** both repackage the Linux PyInstaller bundle, so
   they inherit the static-import behavior; validation stays in their
   existing workflows.
-- No new dependencies: `requirements.txt` is unchanged.
+- No new dependencies. The only `requirements.txt` change in this milestone
+  raises the existing `curl_cffi` floor from `>=0.7,<1.0` to
+  `>=0.11.2,<1.0` (merged in the migration stage): the shared
+  redirect/cookie policy calls `discard_cookies=True` on the session
+  transports' requests so a long-lived shared session never accumulates
+  another origin's or task's cookies, and Session/request-level
+  `discard_cookies` was added in curl_cffi 0.11.2. `nodriver`, `PyQt6`,
+  `cryptography` and the standard-library-only rule for `host_providers`
+  are unchanged; no new package was introduced.
 
 ## 13. Acceptance matrix (ACCEPTANCE.md checklist → owning stage)
 
