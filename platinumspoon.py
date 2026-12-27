@@ -600,16 +600,21 @@ from update_logic import UpdateCheckerThread, extract_verified_update
 import datetime as _dt
 import scheduler as offpeak
 from ui_style import button_style
-from providers import (
-    needs_resolution, needs_form_resolution, resolve_form_link, ResolveError,
-    filename_from_link, RESOLVER_HOSTS, download_resolved_directly,
-    filename_from_content_disposition,
+from providers import filename_from_link, filename_from_content_disposition
+from host_providers import (
+    FileUnavailable, OperationCancelled, ProviderError, ProviderTimeout,
+    ResolutionKind, TransferMode, TransientProviderError, UnsupportedLink,
+    WorkerContext, default_registry, ensure_declared_mode,
 )
+from host_providers.browser_adapter import request_with_safe_redirects
 import dlc as dlc_mod
 import linkfiles
 import user_stats
 from extraction import list_archive, is_extracted, run_with_progress, ExtractionCancelled
-from transfer import reserve_destination, diagnostic_text, response_plan, check_size
+from transfer import (
+    reserve_destination, diagnostic_text, redact_sensitive_text,
+    response_plan, check_size,
+)
 from segmented import (
     BandwidthLimiter,
     SegmentedDownload, probe as probe_ranges, state_path as segment_state_path,
@@ -852,6 +857,7 @@ def format_error_message(error, max_length=160):
         return error_type
 
     text = re.sub(r"\s+", " ", text)
+    text = redact_sensitive_text(text)
     if len(text) > max_length:
         text = text[:max_length].rstrip() + "..."
     return f"{error_type}: {text}"
@@ -868,9 +874,10 @@ class WebpageLinkScraperThread(QThread):
         ".mp3", ".flac", ".torrent",
     )
 
-    def __init__(self, target_url, parent=None):
+    def __init__(self, target_url, parent=None, registry=None):
         super().__init__(parent)
         self.target_url = target_url
+        self.registry = registry
 
     @classmethod
     def _looks_like_download(cls, link):
@@ -886,21 +893,29 @@ class WebpageLinkScraperThread(QThread):
     def run(self):
         scraper = None
         try:
-            scraper = curl_requests.Session(impersonate="chrome")
-            res = scraper.get(self.target_url, timeout=20)
+            scraper = curl_requests.Session(
+                impersonate="chrome", discard_cookies=True)
+            res = request_with_safe_redirects(
+                scraper, "GET", self.target_url, headers={}, cookies={},
+                timeout=20)
             if res.status_code != 200:
                 self.scrape_failed.emit(f"Server returned HTTP {res.status_code}")
                 return
             page_links = linkfiles.extract_urls(res.text)
-            supported = [
-                link for link in page_links
-                if needs_resolution(link)
-                or needs_form_resolution(link)
-                or self._looks_like_download(link)
-            ]
+            registry = self.registry or default_registry()
+            supported = []
+            for link in page_links:
+                try:
+                    provider = registry.lookup(link)
+                except UnsupportedLink:
+                    continue
+                if provider is registry.direct \
+                        and not self._looks_like_download(link):
+                    continue
+                supported.append(link)
             self.links_found.emit(supported)
         except Exception as e:
-            self.scrape_failed.emit(str(e))
+            self.scrape_failed.emit(redact_sensitive_text(str(e)))
         finally:
             if scraper is not None:
                 try:
@@ -1508,6 +1523,8 @@ class DownloadTask:
         self.uid = uuid.uuid4().hex
         # Resolved direct URL for this task (session-only; not persisted).
         self._dl_url = None
+        self._dl_cookies = None
+        self._dl_user_agent = None
         # When the task was queued (epoch seconds); 0 for history saved before
         # this was recorded. Shown on the parent row's "Added" column.
         self.added_at = time.time()
@@ -1581,7 +1598,7 @@ class DownloadTask:
         task.is_update = data.get("is_update", False)
         task.update_version = data.get("update_version")
         task.install_handled = data.get("install_handled", False)
-        # A name taken from the server (links like bzzhr.to/<id> carry none).
+        # A name taken from the server (links without an extension carry none).
         if data.get("filename") and data["filename"] != task.filename:
             task.filename = data["filename"]
             task.filepath = os.path.normpath(os.path.join(task.save_dir, task.filename))
@@ -1647,7 +1664,9 @@ class MainWindow(QMainWindow):
         captcha_timeout = self.settings.get("captcha_timeout", 10)
         self.turnstile_solver = TurnstileSolver(
             timeout=captcha_timeout, show_window=self.settings.get("show_solver_browser", False))
-        self.dl_session = curl_requests.Session(impersonate="chrome")
+        self.dl_session = curl_requests.Session(
+            impersonate="chrome", discard_cookies=True)
+        self.registry = default_registry()
         self.is_all_selected = False
         self.extracted_folders = set()
         self._force_exit = False
@@ -3671,7 +3690,7 @@ class MainWindow(QMainWindow):
 
         self.scan_webpage_btn.setEnabled(False)
         self.scan_webpage_btn.setText("Scanning...")
-        self.scraper_thread = WebpageLinkScraperThread(url, self)
+        self.scraper_thread = WebpageLinkScraperThread(url, self, self.registry)
         self.scraper_thread.links_found.connect(self._process_scanned_web_links)
         self.scraper_thread.scrape_failed.connect(self._on_web_scan_failed)
         self.scraper_thread.finished.connect(self._reset_web_scan_button)
@@ -4380,7 +4399,8 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             task.status = "Error"
             task.error_message = format_error_message(exc)
-            logging.exception("Transfer failed for task %s", task.uid)
+            logging.error("Transfer failed for task %s (%s)",
+                          task.uid, type(exc).__name__)
 
     def _stopped(self, task):
         targets = self.offpeak_session_uids
@@ -4670,43 +4690,12 @@ class MainWindow(QMainWindow):
             self.extracted_folders.discard(save_dir)
             self.trigger_history_save()
 
-    def get_direct_link(self, task):
-        try:
-            task.status = "Solving CAPTCHA..."
-
-            def notify(waiting):
-                # The solver shows its window when a check needs a human click.
-                task.status = "Waiting for you to solve CAPTCHA" if waiting else "Solving CAPTCHA..."
-
-            result = self.turnstile_solver.get_direct_link(task.link, notify=notify)
-            direct_link = result.get("direct_url")
-            if direct_link:
-                # Stash cookies/UA on the task for the download transport
-                task._dl_cookies = result.get("cookies", {})
-                task._dl_user_agent = result.get("user_agent", "")
-                task._dl_url = direct_link
-                return direct_link
-            task.status = "CAPTCHA Timeout"
-            task.error_message = "The file host did not return a direct download link. The link may be expired or unavailable."
-        except Exception as e:
-            logging.error(f"Error getting direct link for {task.link}: {e}", exc_info=True)
-            if "after " in str(e) and " seconds" in str(e):
-                task.status = "CAPTCHA Timeout"
-            else:
-                task.status = "Error"
-            task.error_message = f"Could not get the direct download link. {format_error_message(e)}"
-            return None
-        if not task.error_message:
-            task.status = "Error"
-            task.error_message = "Could not get the direct download link. The link may be expired or blocked."
-        return None
-
     def _download_direct_file(self, task, url=None):
         """Download a plain, direct URL via urllib (stdlib), with resume,
-        pause/cancel and progress. Used for app updates, form hosts (url is
-        then the resolved link) and any non-resolver host. Kept off the shared
-        curl_cffi session, which hangs (curl 28) for a manager-spawned worker
-        that skips the get_direct_link/nodriver path."""
+        pause/cancel and progress. Used for app updates and providers whose
+        resolved transfer mode is DIRECT (ordinary files, FileKeeper, BZZHR).
+        Kept off the shared curl_cffi session, which hangs (curl 28) for a
+        manager-spawned worker that skips the browser-resolution path."""
         try:
             os.makedirs(task.save_dir, exist_ok=True)
         except Exception as e:
@@ -4812,9 +4801,9 @@ class MainWindow(QMainWindow):
             self._update_download_failed(task, e)
 
     def _adopt_server_filename(self, task, url, headers):
-        """Links like bzzhr.to/<id> carry no file name, so the task would be
-        named after the id with no extension. Before anything is written, take
-        the name the server sends (Content-Disposition) instead."""
+        """Links without an extension carry no file name, so the task would
+        be named after the id with no extension. Before anything is written,
+        take the name the server sends (Content-Disposition) instead."""
         if os.path.splitext(task.filename)[1] or task.output_id:
             return
         try:
@@ -4822,7 +4811,8 @@ class MainWindow(QMainWindow):
             with contextlib.closing(urllib.request.urlopen(req, timeout=30)) as r:
                 name = filename_from_content_disposition(r.headers.get("Content-Disposition"))
         except Exception as e:
-            logging.warning("Could not read the server file name for %s: %s", task.link, e)
+            logging.warning("Could not read the server file name for task %s (%s)",
+                            task.uid, type(e).__name__)
             return
         if name and name != task.filename:
             task.filename = name
@@ -4899,7 +4889,8 @@ class MainWindow(QMainWindow):
         return True
 
     def _update_download_failed(self, task, exc):
-        logging.error("Direct download error for %s: %s", task.link, exc, exc_info=True)
+        logging.error("Direct download error for task %s (%s)",
+                      task.uid, type(exc).__name__)
         if task.cancel_flag or task.pause_flag:
             return
         if self.settings.get("auto_retry_errors", False) and task.retry_count < 3:
@@ -4912,88 +4903,70 @@ class MainWindow(QMainWindow):
             task.error_message = f"{what} failed. {format_error_message(exc)}"
         self.trigger_history_save()
 
-    def _resolve_form_link(self, task):
-        """Direct URL for a form host (FileKeeper) link, or None if it failed
-        or the task was paused/cancelled during the countdown. Resolved afresh
-        on every start/resume, so an expired signed link never sticks."""
-        def wait(seconds):
-            end = time.time() + seconds
-            while time.time() < end and not (task.cancel_flag or task.pause_flag):
-                time.sleep(0.25)
+    def _resolution_context(self, task):
+        """Fresh WorkerContext for one resolution attempt.
 
-        try:
-            url = resolve_form_link(task.link, sleep=wait)
-        except Exception as e:
-            logging.error("Form host resolution error for %s: %s", task.link, e, exc_info=True)
-            if task.cancel_flag or task.pause_flag:
-                return None
-            if self.settings.get("auto_retry_errors", False) and task.retry_count < 3:
-                task.retry_count += 1
-                task.status = "Pending"
-                task.error_message = ""
-            else:
-                task.status = "Error"
-                detail = str(e) if isinstance(e, ResolveError) else format_error_message(e)
-                task.error_message = f"Could not get the direct download link. {detail}"
-            self.trigger_history_save()
-            return None
-        if task.cancel_flag or task.pause_flag:
-            return None  # cancel_selected/pause_selected already set the status
-        task._dl_url = url
-        return url
+        ``should_cancel`` is the worker's existing ``_stopped`` predicate,
+        which includes pause/cancel flags and the scheduled cutoff. The browser
+        service is the app's existing TurnstileSolver. Notifications drive the
+        same status text as before.
+        """
+        def notify(waiting):
+            task.status = ("Waiting for you to solve CAPTCHA" if waiting
+                           else "Solving CAPTCHA...")
 
-    def download_worker(self, task):
-        # App updates and any non-resolver (general direct) URL download straight
-        # over HTTP via urllib; form hosts (FileKeeper) first trade the page for
-        # a direct link over plain HTTP. Only FuckingFast/DataNodes-style links
-        # go through the Turnstile/CAPTCHA solver + curl transport.
-        if getattr(task, "is_update", False) or not needs_resolution(task.link):
-            url = None
-            if not getattr(task, "is_update", False) and needs_form_resolution(task.link):
-                url = self._resolve_form_link(task)
-                if not url:
-                    return
-            if not getattr(task, "is_update", False):
-                task._dl_url = url or task.link
-            self._download_direct_file(task, url)
-            return
+        return WorkerContext(
+            should_cancel=lambda: self._stopped(task),
+            browser=self.turnstile_solver,
+            notify_user=notify,
+        )
 
-        dl_url = self.get_direct_link(task)
-        if not dl_url:
-            if not task.cancel_flag and not task.pause_flag:
-                # Don't auto-retry a CAPTCHA timeout: re-solving immediately just
-                # respawns the browser and rarely succeeds.
-                if (self.settings.get("auto_retry_errors", False)
-                        and task.retry_count < 3
-                        and task.status != "CAPTCHA Timeout"):
-                    task.retry_count += 1
-                    task.status = "Pending"
-                    task.error_message = ""
-                    logging.info(f"Auto-retrying {task.filename} (attempt {task.retry_count}/3) after missing direct link")
-                else:
-                    if task.status != "CAPTCHA Timeout":
-                        task.status = "Error"
-                    if not task.error_message:
-                        task.error_message = "Could not get the direct download link."
-            return
-            
-        if task.cancel_flag:
-            task.status = "Cancelled"
-            return
-            
+    def _maybe_auto_retry_resolution(self, task, error):
         if self._stopped(task):
-            task.status = "Paused"
             return
+        if self.settings.get("auto_retry_errors", False) and task.retry_count < 3:
+            task.retry_count += 1
+            task.status = "Pending"
+            task.error_message = ""
+            logging.info(
+                "Auto-retrying %s (attempt %s/3) after resolution failure",
+                task.uid, task.retry_count)
+        else:
+            task.status = "Error"
+            task.error_message = str(error)
+        self.trigger_history_save()
 
-        if download_resolved_directly(task.link):
-            # bzzhr.to: the resolved link needs no browser cookies, so use the
-            # direct downloader (resume, multiple connections, server file name).
-            self._download_direct_file(task, dl_url)
+    def _handle_resolution_error(self, task, error):
+        if self._stopped(task):
             return
+        if isinstance(error, ProviderTimeout):
+            # CAPTCHA Timeout never auto-retries and never changes the counter.
+            task.status = "CAPTCHA Timeout"
+            task.error_message = str(error)
+            self.trigger_history_save()
+            return
+        if isinstance(error, (FileUnavailable, TransientProviderError)):
+            # Includes BrowserUnavailable and legacy BZZHR/FileKeeper
+            # unavailable errors: optional worker retry, at most 3 retries.
+            self._maybe_auto_retry_resolution(task, error)
+            return
+        # UnsupportedLink and any other typed provider error: do not retry.
+        task.status = "Error"
+        task.error_message = str(error)
+        self.trigger_history_save()
 
+    def _session_request(self, method, url, *, headers, cookies,
+                         stream=False, timeout=None):
+        """Compatibility wrapper over the shared redirect/cookie policy."""
+        return request_with_safe_redirects(
+            self.dl_session, method, url, headers=headers, cookies=cookies,
+            stream=stream, timeout=timeout)
+
+    def _download_session_file(self, task, dl_url):
+        """Session-aware curl transport for DataNodes/FuckingFast links."""
         task.status = "Downloading"
         task.error_message = ""
-        
+
         try:
             if not os.path.exists(task.save_dir):
                 try:
@@ -5003,47 +4976,66 @@ class MainWindow(QMainWindow):
                         task.retry_count += 1
                         task.status = "Pending"
                         task.error_message = ""
-                        logging.info(f"Auto-retrying {task.filename} (attempt {task.retry_count}/3) after directory error")
+                        logging.info(
+                            "Auto-retrying %s (attempt %s/3) after directory error",
+                            task.uid, task.retry_count)
                     else:
                         task.status = "Error"
-                        task.error_message = f"Failed to create save directory '{task.save_dir}'. {format_error_message(e)}"
+                        task.error_message = (
+                            f"Failed to create save directory '{task.save_dir}'. "
+                            f"{format_error_message(e)}")
                     self.trigger_history_save()
                     return
-                
+
             self._reserve(task)
+            if self._stopped(task):
+                return
             initial_size = 0
             if os.path.exists(task.filepath):
                 initial_size = os.path.getsize(task.filepath)
-                
+
             headers = {}
             if getattr(task, '_dl_user_agent', None):
                 headers['User-Agent'] = task._dl_user_agent
-                
-            head_req = self.dl_session.head(dl_url, cookies=getattr(task, '_dl_cookies', {}), headers=headers, allow_redirects=True)
+            cookies = dict(getattr(task, '_dl_cookies', {}) or {})
+
             # Some hosts reject HEAD while accepting the actual ranged GET. Only
             # trust Content-Length when the HEAD request itself succeeded.
             total_size = 0
-            if 200 <= head_req.status_code < 300:
-                try:
-                    total_size = int(head_req.headers.get('content-length', 0))
-                except (TypeError, ValueError):
-                    total_size = 0
+            head_req = self._session_request(
+                "HEAD", dl_url, headers=headers, cookies=cookies)
+            try:
+                if 200 <= head_req.status_code < 300:
+                    try:
+                        total_size = int(
+                            head_req.headers.get('content-length', 0))
+                    except (TypeError, ValueError):
+                        total_size = 0
+            finally:
+                close = getattr(head_req, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        pass
             task.total_bytes = total_size
-            
+
             if initial_size > 0 and initial_size == total_size:
                 task.downloaded_bytes = total_size
                 task.progress = 100
                 task.status = "Completed"
                 task.error_message = ""
                 return
-                
+
             resume_header = headers.copy()
             mode = 'wb'
             if initial_size > 0:
                 resume_header['Range'] = f'bytes={initial_size}-'
                 mode = 'ab'
-                
-            with contextlib.closing(self.dl_session.get(dl_url, stream=True, headers=resume_header, cookies=getattr(task, '_dl_cookies', {}))) as r:
+
+            with contextlib.closing(self._session_request(
+                    "GET", dl_url, headers=resume_header, cookies=cookies,
+                    stream=True)) as r:
                 if r.status_code == 416 and initial_size > 0:
                     server_total = content_range_total(r.headers.get('content-range', ''))
                     if server_total and initial_size == server_total:
@@ -5067,20 +5059,25 @@ class MainWindow(QMainWindow):
                             f"is {server_total} bytes; it was removed. Retry the download.")
                 if r.status_code not in (200, 206):
                     if r.status_code in (403, 503):
-                        preview = r.text[:500] if hasattr(r, 'text') else "No text body"
-                        logging.error(f"Download 403/503 for {dl_url}. Body preview: {preview}")
-                    
+                        logging.error(
+                            "Session download rejected with HTTP %s for task %s",
+                            r.status_code, task.uid)
+
                     if self.settings.get("auto_retry_errors", False) and task.retry_count < 3:
                         task.retry_count += 1
                         task.status = "Pending"
                         task.error_message = ""
-                        logging.info(f"Auto-retrying {task.filename} (attempt {task.retry_count}/3) after HTTP {r.status_code}")
+                        logging.info(
+                            "Auto-retrying %s (attempt %s/3) after HTTP %s",
+                            task.uid, task.retry_count, r.status_code)
                     else:
                         task.status = "Error"
-                        task.error_message = f"Download request failed. Server returned HTTP {r.status_code}."
+                        task.error_message = (
+                            f"Download request failed. Server returned HTTP {r.status_code}.")
                     return
-                    
-                initial_size, expected = response_plan(r.status_code, r.headers, initial_size)
+
+                initial_size, expected = response_plan(
+                    r.status_code, r.headers, initial_size)
                 task.total_bytes = expected or total_size
                 mode = "ab" if initial_size else "wb"
                 if self._stopped(task):
@@ -5091,7 +5088,7 @@ class MainWindow(QMainWindow):
                 # Keep a short history instead of reporting only the latest
                 # half-second burst of socket data.
                 speed_samples = deque([(start_time, task.downloaded_bytes)])
-                
+
                 with open(task.filepath, mode) as f:
                     for chunk in r.iter_content(chunk_size=8192*8):
                         if self._stopped(task) and task.pause_flag:
@@ -5102,15 +5099,15 @@ class MainWindow(QMainWindow):
                             task.status = "Cancelled"
                             task.speed = 0
                             return
-                            
+
                         if chunk:
                             self.limiter.consume(len(chunk))
                             f.write(chunk)
                             size = len(chunk)
                             task.downloaded_bytes += size
-                            
+
                             now = time.time()
-                            
+
                             speed_samples.append((now, task.downloaded_bytes))
                             while len(speed_samples) > 1 and now - speed_samples[0][0] > 3:
                                 speed_samples.popleft()
@@ -5130,19 +5127,81 @@ class MainWindow(QMainWindow):
                 task.status = "Completed"
                 task.error_message = ""
                 self.trigger_history_save()
-                
+
         except Exception as e:
-            logging.error(f"Download worker error for task {task.link}: {e}", exc_info=True)
+            logging.error("Session download error for task %s (%s)",
+                          task.uid, type(e).__name__)
             if not task.cancel_flag and not task.pause_flag:
                 if self.settings.get("auto_retry_errors", False) and task.retry_count < 3:
                     task.retry_count += 1
                     task.status = "Pending"
                     task.error_message = ""
-                    logging.info(f"Auto-retrying {task.filename} (attempt {task.retry_count}/3)")
+                    logging.info(
+                        "Auto-retrying %s (attempt %s/3)",
+                        task.uid, task.retry_count)
                 else:
                     task.status = "Error"
                     task.error_message = f"Download failed. {format_error_message(e)}"
                 self.trigger_history_save()
+
+    def download_worker(self, task):
+        # Session data belongs to exactly one attempt. Clear stale state before
+        # any early return so a failed re-resolution cannot leave an old signed
+        # URL reachable through Copy Direct Link.
+        task._dl_url = None
+        task._dl_cookies = None
+        task._dl_user_agent = None
+
+        # App updates bypass host resolution and never get task._dl_url.
+        if getattr(task, "is_update", False):
+            if self._stopped(task):
+                return
+            self._download_direct_file(task)
+            return
+
+        if self._stopped(task):  # before resolution
+            return
+
+        try:
+            registry = getattr(self, "registry", None) or default_registry()
+            provider = registry.lookup(task.link)
+            if provider.resolution_kind is ResolutionKind.BROWSER:
+                if self._stopped(task):
+                    return
+                task.status = "Solving CAPTCHA..."
+            resolved = ensure_declared_mode(
+                provider,
+                provider.resolve(task.link, self._resolution_context(task)))
+        except OperationCancelled:
+            # Cancellation wins; status is already Paused/Cancelled and this
+            # is never retried.
+            return
+        except ProviderError as error:
+            self._handle_resolution_error(task, error)
+            return
+        except Exception as error:
+            if self._stopped(task):
+                return
+            logging.error(
+                "Unexpected resolution failure for task %s (%s)",
+                task.uid, type(error).__name__)
+            task.status = "Error"
+            task.error_message = "Could not get the direct download link."
+            self.trigger_history_save()
+            return
+
+        if self._stopped(task):  # after resolution, before transfer
+            return
+
+        # Normal resolved tasks only (updates returned above).
+        task._dl_url = resolved.url
+        if resolved.mode is TransferMode.DIRECT:
+            self._download_direct_file(task, resolved.url)
+            return
+
+        task._dl_cookies = dict(resolved.cookies)
+        task._dl_user_agent = resolved.user_agent
+        self._download_session_file(task, resolved.url)
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)

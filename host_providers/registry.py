@@ -27,14 +27,35 @@ from .types import ResolutionKind, TransferMode, UnsupportedLink, _parse_validat
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
+def normalize_host(host):
+    """Normalize a hostname for registry and navigation matching."""
+    host = str(host or "").lower().removesuffix(".")
+    if host.startswith("www."):
+        host = host[4:]
+    return host
+
+
+def _host_suffixes_normalized(host):
+    """Yield the normalized host and each dot-boundary suffix."""
+    parts = host.split(".")
+    for start in range(len(parts)):
+        yield ".".join(parts[start:])
+
+
+def host_matches(host, domain):
+    """True when *host* equals *domain* or is a dot-boundary subdomain."""
+    host = normalize_host(host)
+    expected = str(domain or "").lower().removesuffix(".")
+    if not host or not expected:
+        return False
+    return expected in _host_suffixes_normalized(host)
+
+
 def _host_key(parsed):
     """The matching key for a parsed URL: lower-cased hostname (port and
     userinfo already dropped by urllib) with a leading 'www.' stripped —
     exactly the legacy ``_host_matches`` normalization."""
-    host = parsed.hostname.removesuffix(".")
-    if host.startswith("www."):
-        host = host[4:]
-    return host
+    return normalize_host(parsed.hostname)
 
 
 class ProviderRegistry:
@@ -118,9 +139,7 @@ class ProviderRegistry:
         # Longest dot-boundary match: try the full host first, then drop the
         # leftmost label. "cdn.datanodes.to" beats "datanodes.to" when both
         # are registered; a bare "to" never matches a registrable domain.
-        parts = host.split(".")
-        for start in range(len(parts)):
-            candidate = ".".join(parts[start:])
+        for candidate in _host_suffixes_normalized(host):
             provider = self._domain_map.get(candidate)
             if provider is not None:
                 return provider

@@ -68,10 +68,17 @@ def check_size(path, expected):
     return size
 
 
+def redact_sensitive_text(text):
+    """Remove URLs and credential-like fields from user-facing error text."""
+    text = re.sub(r"(?i)https?://\S+", "[URL]", str(text or ""))
+    text = re.sub(
+        r"(?i)\b(authorization|cookie|token|signature|sig|password|secret|"
+        r"api[_-]?key)\b\s*[:=].*",
+        "[redacted]", text)
+    return text.replace(os.path.expanduser("~"), "~")
+
+
 def diagnostic_text(task):
     """Only the selected task's error. Never copy raw logs or signed URLs."""
-    error = re.sub(r"(?i)https?://\S+", "[URL]", task.error_message)
-    error = re.sub(r"(?i)\b(authorization|cookie|token|signature|password)\b\s*[:=].*",
-                   "[redacted]", error)
-    error = error.replace(os.path.expanduser("~"), "~")
+    error = redact_sensitive_text(task.error_message)
     return f"Status: {task.status}\nError: {error or 'No error recorded.'}"
