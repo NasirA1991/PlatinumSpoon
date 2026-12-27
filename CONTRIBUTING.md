@@ -87,6 +87,10 @@ foreach ($test in Get-ChildItem test_*.py) {
 
 Also exercise the affected workflow in the desktop app. For transfer changes, compare the downloaded contents with a known file after a pause, restart and resume. For UI changes, attach a screenshot or regenerate the [demo screenshots](packaging/README.md#screenshots).
 
+## Add a download host
+
+Download hosts are implemented as providers in the Qt-free `host_providers` package. Follow the [provider guide](docs/v1.8/PROVIDER_GUIDE.md): it explains the contract, registration, domain handling, session boundaries, cancellation and errors, and walks a complete fictional host end to end with an offline test you can run before opening a pull request.
+
 ## Submit a change
 
 Branch from `main` and open a focused pull request against `main`. Explain the problem, solution and checks you ran. Include a regression test for a bug fix. Update `requirements.txt` and affected packaging scripts if you introduce a dependency.
