@@ -59,7 +59,7 @@ from PyQt6.QtWidgets import (
     QMessageBox, QInputDialog, QSplashScreen, QMenu, QStyledItemDelegate,
     QComboBox, QFrame, QGridLayout, QProgressBar, QSizePolicy,
     QDateEdit, QRadioButton, QButtonGroup, QGroupBox, QSplitter,
-    QSystemTrayIcon, QTabWidget, QTextBrowser
+    QSystemTrayIcon, QTabWidget, QTextBrowser, QProgressDialog
 )
 from PyQt6.QtGui import (
     QAction, QActionGroup, QDesktopServices, QIcon, QPixmap, QColor, QBrush, 
@@ -1497,6 +1497,85 @@ class DownloadSchedulerDialog(QDialog):
             "keep_awake": self.keep_awake_cb.isChecked(),
         }
 
+class FolderSelectionDialog(QDialog):
+    """Choose files before mutating the download queue."""
+    def __init__(self, rows, suggested, skipped, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Choose files to download")
+        self.resize(680, 480)
+        self.rows = rows
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+        self.folder = QLineEdit(suggested)
+        form.addRow("&Batch folder:", self.folder)
+        layout.addLayout(form)
+        hint = QLabel("Selected files save together in one folder. Include every part of a split archive.")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        if skipped:
+            layout.addWidget(QLabel(f"Skipped {skipped} unavailable file(s) or folder(s)."))
+        self.files = QTreeWidget()
+        self.files.setHeaderLabels(["File", "Size"])
+        self.files.setRootIsDecorated(False)
+        self.files.setAccessibleName("Files to download")
+        self.files.header().setStretchLastSection(False)
+        self.files.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.files.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        layout.addWidget(self.files)
+        for _, name, size, path in rows:
+            item = QTreeWidgetItem(self.files, [path + name, self._size(size)])
+            item.setToolTip(0, path + name)
+            item.setCheckState(0, Qt.CheckState.Checked)
+        controls = QHBoxLayout()
+        for label, state in (("Select All", Qt.CheckState.Checked),
+                             ("Clear All", Qt.CheckState.Unchecked)):
+            button = QPushButton(label)
+            button.clicked.connect(lambda _, value=state: self.select_all(value))
+            controls.addWidget(button)
+        self.summary = QLabel()
+        controls.addWidget(self.summary)
+        controls.addStretch()
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.add = buttons.addButton("Add to Queue", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.add.setObjectName("primaryBtn")
+        self.add.setDefault(True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        controls.addWidget(buttons)
+        layout.addLayout(controls)
+        self.files.itemChanged.connect(self.update_summary)
+        self.folder.textChanged.connect(self.update_summary)
+        self.update_summary()
+
+    @staticmethod
+    def _size(size):
+        if size is None:
+            return "Unknown"
+        if size < 1024:
+            return f"{size} B"
+        return format_size_pair(size, size, "Auto").split(" / ")[1]
+
+    def selected_rows(self):
+        return [row for i, row in enumerate(self.rows)
+                if self.files.topLevelItem(i).checkState(0) == Qt.CheckState.Checked]
+
+    def select_all(self, state):
+        self.files.blockSignals(True)
+        try:
+            for i in range(len(self.rows)):
+                self.files.topLevelItem(i).setCheckState(0, state)
+        finally:
+            self.files.blockSignals(False)
+        self.update_summary()
+
+    def update_summary(self):
+        selected = self.selected_rows()
+        total = sum(size or 0 for _, _, size, _ in selected)
+        amount = self._size(total) if all(r[2] is not None for r in selected) else "Size unknown"
+        self.summary.setText(f"{len(selected)} of {len(self.rows)} selected · {amount}")
+        self.add.setEnabled(bool(selected and self.folder.text().strip()))
+
+
 class DownloadTask:
     def __init__(self, link, base_save_dir, folder_name=None):
         self.link = link.strip()
@@ -1634,6 +1713,7 @@ def save_history(tasks):
 class MainWindow(QMainWindow):
     # Emitted from the file-reading thread: ([(package, [urls])], [error text]).
     _links_loaded = pyqtSignal(object, object)
+    _folder_loaded = pyqtSignal(object, str, int, str)
     _update_verified = pyqtSignal(str, str, str)
     # Emitted when a download result should raise a desktop notification:
     # (title, message, is_error). Delivered on the GUI thread.
@@ -1730,6 +1810,8 @@ class MainWindow(QMainWindow):
         self.offpeak_session = None
         self.offpeak_session_uids = None
         self._links_loaded.connect(self._on_links_loaded)
+        self._folder_cancel = None
+        self._folder_loaded.connect(self._finish_folder_import)
         self._update_verified.connect(self._finish_verified_update)
         self._verifying_update = False
         self.setAcceptDrops(True)
@@ -1766,6 +1848,8 @@ class MainWindow(QMainWindow):
                 self._tray_notice_shown = True
             return
 
+        if self._folder_cancel is not None:
+            self._folder_cancel.set()
         self.manager_timer.stop()
         self.sched_timer.stop()
         for task in self.tasks:
@@ -2041,7 +2125,7 @@ class MainWindow(QMainWindow):
 
         self.text_links = QTextEdit()
         self.text_links.setAcceptDrops(False)  # let file drops reach the window
-        self.text_links.setPlaceholderText("Paste FuckingFast / DataNodes / FileKeeper / BZZHR links or any direct download URLs here...")
+        self.text_links.setPlaceholderText("Paste file links, Gofile folders or direct download URLs here, one per line…")
         self.text_links.setAcceptRichText(False)
         self.text_links.setFixedHeight(77)
         self.text_links.installEventFilter(self)
@@ -2062,10 +2146,10 @@ class MainWindow(QMainWindow):
         browse_btn.clicked.connect(self.browse_dir)
         dir_row.addWidget(browse_btn)
 
-        add_btn = QPushButton("Add to Queue")
-        add_btn.setObjectName("primaryBtn")
-        add_btn.clicked.connect(self.add_links)
-        dir_row.addWidget(add_btn)
+        self.add_btn = QPushButton("Add to Queue")
+        self.add_btn.setObjectName("primaryBtn")
+        self.add_btn.clicked.connect(self.add_links)
+        dir_row.addWidget(self.add_btn)
 
         left_layout.addLayout(dir_row)
         # A splitter (not fixed stretches) so the Live Status card can be
@@ -3747,6 +3831,91 @@ class MainWindow(QMainWindow):
         if thread is not None:
             thread.deleteLater()
 
+    def _read_shared_folders(self, sources, save_dir):
+        if self._folder_cancel is not None:
+            return
+        cancel = threading.Event()
+        self._folder_cancel = cancel
+        self._folder_input = self.text_links.toPlainText()
+        self._folder_save_dir = save_dir
+        self.add_btn.setEnabled(False)
+        progress = QProgressDialog("Reading shared files…", "Cancel", 0, 0, self)
+        progress.setWindowTitle("Import files")
+        progress.setMinimumDuration(0)
+        progress.canceled.connect(cancel.set)
+        self._folder_progress = progress
+        progress.show()
+        context = WorkerContext(should_cancel=cancel.is_set, browser=self.turnstile_solver)
+
+        def worker():
+            rows = []
+            title = ""
+            skipped = 0
+            error = ""
+            try:
+                for link, provider in sources:
+                    context.check_cancelled()
+                    if provider is None:
+                        rows.append((link, filename_from_link(link), None, ""))
+                        continue
+                    name, files, omitted = provider.list_files(link, context)
+                    skipped += omitted
+                    for entry in files:
+                        size = entry.size if type(entry.size) is int and entry.size >= 0 else None
+                        rows.append((entry.link, dlc_mod.safe_folder_name(entry.name, "download"),
+                                     size, entry.folder))
+                    if len(sources) == 1:
+                        title = name
+            except OperationCancelled:
+                cancel.set()
+            except ProviderError as exc:
+                error = str(exc)
+            except Exception:
+                error = "Could not read the shared files. Check the link and try again."
+            self._folder_loaded.emit(rows, title, skipped, error)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_folder_import(self, rows, title, skipped, error):
+        cancel = self._folder_cancel
+        if cancel is None:
+            return
+        source_text, save_dir = self._folder_input, self._folder_save_dir
+        self._folder_cancel = None
+        self._folder_progress.reset()
+        self._folder_progress.deleteLater()
+        self.add_btn.setEnabled(True)
+        if cancel.is_set():
+            return
+        if error or not rows:
+            QMessageBox.warning(self, "Import files", error or "No downloadable files found.")
+            return
+        suggested = dlc_mod.safe_folder_name(title or rows[0][1].rsplit(".", 1)[0], "Downloads")
+        dialog = FolderSelectionDialog(rows, suggested, skipped, self)
+        try:
+            if not dialog.exec():
+                return
+            folder = dlc_mod.safe_folder_name(dialog.folder.text(), "Downloads")
+            self._queue_files(dialog.selected_rows(), save_dir, folder)
+            if self.text_links.toPlainText() == source_text:
+                self.text_links.clear()
+        finally:
+            dialog.deleteLater()
+
+    def _queue_files(self, rows, save_dir, folder):
+        directory = os.path.normpath(os.path.join(save_dir, folder))
+        existing = {t.link for t in self.tasks if t.save_dir == directory}
+        for link, name, size, _ in rows:
+            if link in existing:
+                continue
+            existing.add(link)
+            task = DownloadTask(link, save_dir, folder)
+            if name:
+                task.filename = name
+                task.filepath = os.path.join(task.save_dir, name)
+            task.total_bytes = size or 0
+            self.add_task_to_ui(task)
+
     def add_links(self):
         text = self.text_links.toPlainText().strip()
         if not text:
@@ -3758,6 +3927,18 @@ class MainWindow(QMainWindow):
             
         save_dir = os.path.abspath(self.dir_input.text())
         
+        sources = []
+        for link in dict.fromkeys(links):
+            try:
+                provider = self.registry.lookup(link)
+            except UnsupportedLink:
+                provider = None
+            can_list = getattr(provider, "can_list_files", None)
+            sources.append((link, provider if can_list and can_list(link) else None))
+        if any(provider for _, provider in sources):
+            self._read_shared_folders(sources, save_dir)
+            return
+
         suggested_folder = self._suggest_folder_name(links[0])
 
         folder_name, ok = QInputDialog.getText(
@@ -3773,13 +3954,8 @@ class MainWindow(QMainWindow):
             
         folder_name = dlc_mod.safe_folder_name(folder_name, "Downloads")
 
-        for link in dict.fromkeys(links):
-            if any(t.link == link and t.save_dir == os.path.join(save_dir, folder_name)
-                   for t in self.tasks):
-                continue
-            task = DownloadTask(link, save_dir, folder_name)
-            self.add_task_to_ui(task)
-            
+        self._queue_files(((link, None, None, "") for link, _ in sources),
+                          save_dir, folder_name)
         self.text_links.clear()
 
     def toggle_select_all(self):

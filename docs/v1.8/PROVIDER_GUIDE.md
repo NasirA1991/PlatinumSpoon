@@ -25,7 +25,7 @@ handling before the file URL exists.** The shipped providers are:
 | `bzzhr` | `bzzhr.to` | `BROWSER` | `DIRECT` | solver browser passes Cloudflare, reads an `HX-Redirect` |
 | `datanodes` | `datanodes.to` | `BROWSER` | `SESSION` | browser walks the download steps, captures the direct URL |
 | `fuckingfast` | `fuckingfast.co` | `BROWSER` | `SESSION` | browser clicks through, reads the `HX-Redirect` |
-| `gofile` | `gofile.io` | `BROWSER` | `SESSION` | page signs the content request with `generateWT`; one file's storage URL is returned |
+| `gofile` | `gofile.io` | `BROWSER` | `SESSION` | page signs the content request with `generateWT`; folder selection keeps stable IDs and resolves each file afresh |
 | `fileditch` | `fileditchfiles.st` and siblings | `BROWSER` | `DIRECT` | follows the origin referrer, clicks Download, reads the signed URL |
 | `filesyard` | `filesyard.com` | `BROWSER` | `DIRECT` | waits out the countdown (Turnstile if required) and posts to `/downloading` |
 | `yandex` | `disk.yandex.ru`, `disk.yandex.com`, `yadi.sk` | `DIRECT` | `DIRECT` | calls the public Yandex Disk API; folders resolve to a ZIP |

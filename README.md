@@ -69,7 +69,7 @@ If you downloaded the source archive, extract it and open the **PlatinumSpoon-1.
 | **DataNodes** | `datanodes.to` | Yes; Turnstile if shown | Walks the ready page and download steps, then fetches the direct link. |
 | **BZZHR** | `bzzhr.to` | Yes; Cloudflare check | Passes the browser check, then downloads without browser cookies. |
 | **FileKeeper** | `filekeeper.net` | No | Waits out the countdown and submits the download form. CAPTCHA and password-protected files are not supported. |
-| **Gofile** | `gofile.io` | Yes; automatic page signing | Resolves file links and folders that contain a single file. Multi-file folders are not expanded automatically yet. |
+| **Gofile** | `gofile.io` | Yes; automatic page signing | Paste a file or public folder link. Choose individual files or **Select All** to queue one batch, including files in subfolders. |
 | **FileDitch** | `fileditchfiles.st`, `itsfileditchfiles.st`, `fileditchfiles.me`, `fileditchvids.st`, `fileditchvids.me` | Yes; automatic browser check | Follows the page's short-lived signed download link. |
 | **FilesYard** | `filesyard.com` | Yes; Turnstile if shown | Waits out the page timer, then requests the signed download URL. |
 | **Yandex Disk** | `disk.yandex.ru`, `disk.yandex.com`, `yadi.sk` | No | Uses Yandex's public API; a shared folder downloads as a ZIP archive. |

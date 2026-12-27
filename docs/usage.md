@@ -40,6 +40,13 @@ Set **Save To** first. Each batch gets a subfolder there. For example, choosing 
 | A page listing downloads | Click **Scan Web Page**, enter the address and review the results. Click **Add to Queue**. The scanner may miss links loaded by scripts. |
 | A text, HTML or DLC file | Drop the file onto the window or use **File → Import Links from File**. This adds items directly to the queue and skips URLs already queued. Multiple packages can create several batches. |
 
+**Gofile folders.** Paste a public folder link and click **Add to Queue**. The picker
+shows filenames, subfolder paths and sizes. Choose **Select All** or check individual
+files, name the batch and click **Add to Queue**. All selected files go into one
+folder. Check that you have every part before enabling **Auto-Extract**. Extraction
+waits for the whole batch to finish. Private or unavailable entries may be skipped.
+For a folder with over 10,000 files or 250 folders, import smaller subfolders.
+
 Opening a DLC container requires an internet connection. PlatinumSpoon sends a key request to JDownloader's service and reads the link list locally.
 
 ![Link entry box with example URLs](../assets/screenshot2.png)
