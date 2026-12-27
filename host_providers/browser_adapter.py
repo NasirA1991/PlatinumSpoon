@@ -131,7 +131,7 @@ def request_with_safe_redirects(session, method, url, *, headers, cookies,
         raise RedirectError(
             "The download URL is not a valid HTTP(S) address.") from None
     current = url
-    for redirects in range(max_redirects):
+    for redirects in range(max_redirects + 1):
         hop_cookies = dict(cookies or {}) if same_origin(url, current) else {}
         kwargs = {
             "headers": headers,
@@ -160,7 +160,7 @@ def request_with_safe_redirects(session, method, url, *, headers, cookies,
             raise RedirectError(
                 "The server redirected to an unsupported URL.") from None
         _close_response(response)
-        if redirects == max_redirects - 1:
+        if redirects >= max_redirects:
             raise RedirectError(
                 "Too many redirects while downloading "
                 f"(last response: HTTP {status}).")

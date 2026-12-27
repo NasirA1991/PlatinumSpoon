@@ -857,6 +857,7 @@ def format_error_message(error, max_length=160):
         return error_type
 
     text = re.sub(r"\s+", " ", text)
+    text = redact_sensitive_text(text)
     if len(text) > max_length:
         text = text[:max_length].rstrip() + "..."
     return f"{error_type}: {text}"
@@ -5001,27 +5002,22 @@ class MainWindow(QMainWindow):
             # Some hosts reject HEAD while accepting the actual ranged GET. Only
             # trust Content-Length when the HEAD request itself succeeded.
             total_size = 0
+            head_req = self._session_request(
+                "HEAD", dl_url, headers=headers, cookies=cookies)
             try:
-                head_req = self._session_request(
-                    "HEAD", dl_url, headers=headers, cookies=cookies)
-                try:
-                    if 200 <= head_req.status_code < 300:
-                        try:
-                            total_size = int(
-                                head_req.headers.get('content-length', 0))
-                        except (TypeError, ValueError):
-                            total_size = 0
-                finally:
-                    close = getattr(head_req, "close", None)
-                    if callable(close):
-                        try:
-                            close()
-                        except Exception:
-                            pass
-            except Exception:
-                # HEAD is an optional probe; the GET below reports real
-                # transfer/redirect failures explicitly.
-                total_size = 0
+                if 200 <= head_req.status_code < 300:
+                    try:
+                        total_size = int(
+                            head_req.headers.get('content-length', 0))
+                    except (TypeError, ValueError):
+                        total_size = 0
+            finally:
+                close = getattr(head_req, "close", None)
+                if callable(close):
+                    try:
+                        close()
+                    except Exception:
+                        pass
             task.total_bytes = total_size
 
             if initial_size > 0 and initial_size == total_size:
