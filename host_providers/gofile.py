@@ -217,6 +217,12 @@ class GofileProvider:
     resolution_kind = ResolutionKind.BROWSER
     transfer_mode = TransferMode.SESSION
 
+    @staticmethod
+    def is_direct_download(parsed):
+        # Storage links already point at the bytes. Preserve the entire URL
+        # and do not open a guest session for an explicitly supplied file.
+        return bool(re.fullmatch(r"/download/web/[^/]+/.+", parsed.path))
+
     def resolve(self, url, context):
         # Fail before launching a browser for a link that is not a file page.
         extract_content_code(url)

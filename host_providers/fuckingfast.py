@@ -216,6 +216,7 @@ class FuckingFastProvider:
     name = "fuckingfast"
     domains = ("fuckingfast.co",)
     resolution_kind = ResolutionKind.BROWSER
+    cli_enabled = True
     transfer_mode = TransferMode.SESSION
 
     def resolve(self, url, context):

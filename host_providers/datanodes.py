@@ -170,6 +170,7 @@ class DataNodesProvider:
     name = "datanodes"
     domains = ("datanodes.to",)
     resolution_kind = ResolutionKind.BROWSER
+    cli_enabled = True
     transfer_mode = TransferMode.SESSION
 
     def resolve(self, url, context):

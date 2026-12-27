@@ -34,8 +34,8 @@ The two axes are independent declarations:
 
 - `resolution_kind` — **how the link is resolved**: `DIRECT` (ordinary links or a simple API request),
   `FORM` (countdown + form, plain HTTP) or `BROWSER` (a solver browser is
-  required). It decides CLI eligibility: the CLI accepts a link only when
-  `resolution_kind is BROWSER`.
+  required). The CLI also requires explicit `cli_enabled = True`. Adding
+  browser support to the desktop app leaves CLI eligibility unchanged.
 - `transfer_mode` — **which desktop transport runs after resolution**:
   `DIRECT` (urllib/segmented downloader, resume, server file name) or
   `SESSION` (curl_cffi transport carrying the browser's cookies and
@@ -546,10 +546,12 @@ know what each will do:
   direct fallback claims it *and* it looks like a download. Because
   `supports()` is never true for the direct fallback, ordinary web pages
   never become candidates just by being valid.
-- **CLI** (`downloader.py`): accepts only `resolution_kind is BROWSER`
-  links and fails every other line with a fixed "use the desktop app"
-  message without echoing the URL. Declare `BROWSER` only if your flow
-  really needs the solver browser — it makes the host CLI-eligible.
+- **CLI** (`downloader.py`) accepts only explicitly enabled browser providers
+  (FuckingFast, DataNodes and BZZHR). Other providers stay desktop-only.
+- **Direct downloads on a share host** can be identified by an optional
+  `is_direct_download(parsed)` predicate. The registry calls it after matching
+  the domain. Gofile uses it for storage paths so the original URL reaches
+  the direct downloader without opening a browser.
 
 The legacy facade `providers.py` keeps its full API for all of v1.8, but
 its host tuples describe only the browser and form hosts; a new

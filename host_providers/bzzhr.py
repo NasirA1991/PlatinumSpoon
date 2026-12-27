@@ -126,6 +126,7 @@ class BzzhrProvider:
     name = "bzzhr"
     domains = ("bzzhr.to",)
     resolution_kind = ResolutionKind.BROWSER
+    cli_enabled = True
     transfer_mode = TransferMode.DIRECT
 
     def resolve(self, url, context):

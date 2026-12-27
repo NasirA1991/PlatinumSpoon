@@ -84,16 +84,16 @@ def test_registry_matches_exact_hosts_case_www_port_and_subdomains():
         ("https://bzzhr.to/hjcobfz259jz", "bzzhr"),
         ("https://www.filekeeper.net:443/x", "filekeeper"),
         ("https://filekeeper.net/16moao3mygr6/Game.part01.rar", "filekeeper"),
-        ("https://gofile.io/d/MRR79o9U", "gofile"),
-        ("https://www.gofile.io/d/MRR79o9U", "gofile"),
-        ("https://filesyard.com/f/AhfpQpD4JU", "filesyard"),
-        ("https://www.filesyard.com/f/AhfpQpD4JU", "filesyard"),
+        ("https://gofile.io/d/demoGofile", "gofile"),
+        ("https://www.gofile.io/d/demoGofile", "gofile"),
+        ("https://filesyard.com/f/demoFilesyard", "filesyard"),
+        ("https://www.filesyard.com/f/demoFilesyard", "filesyard"),
         ("https://fileditchfiles.st/alpha1/id/file.rar", "fileditch"),
         ("https://itsfileditchfiles.st/alpha1/id/file.rar", "fileditch"),
         ("https://fileditchvids.st/alpha1/id/file.mp4", "fileditch"),
-        ("https://disk.yandex.ru/d/6R96U742tazOZg", "yandex"),
-        ("https://disk.yandex.com/d/6R96U742tazOZg", "yandex"),
-        ("https://yadi.sk/d/6R96U742tazOZg", "yandex"),
+        ("https://disk.yandex.ru/d/demoYandex", "yandex"),
+        ("https://disk.yandex.com/d/demoYandex", "yandex"),
+        ("https://yadi.sk/d/demoYandex", "yandex"),
     ):
         provider = registry.lookup(link)
         assert provider.name == name, (link, provider.name)
@@ -285,11 +285,13 @@ def test_b1_providers_declare_both_kinds():
     assert (direct.resolution_kind, direct.transfer_mode) == expected["direct"]
 
 
-def test_b1_cli_eligibility_follows_resolution_kind():
+def test_b1_browser_hosts_and_cli_eligibility():
     registry = default_registry()
     for link in BROWSER_HOST_LINKS:
         provider = registry.lookup(link)
         assert provider.resolution_kind is ResolutionKind.BROWSER, link
+        assert getattr(provider, "cli_enabled", False) == (
+            provider.name in ("fuckingfast", "datanodes", "bzzhr"))
     for link in NON_BROWSER_LINKS:
         provider = registry.lookup(link)
         assert provider.resolution_kind is not ResolutionKind.BROWSER, link

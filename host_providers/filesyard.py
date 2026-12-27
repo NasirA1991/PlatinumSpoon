@@ -8,6 +8,7 @@ browser when the page asks for one.  The signed URL needs no cookies and
 supports range requests, so the transfer mode is DIRECT.
 """
 import asyncio
+from functools import partial
 import json
 import logging
 import time
@@ -102,18 +103,17 @@ def _valid_http_url(url):
     return url
 
 
-async def _sleep_cancellable(session, seconds):
+async def _sleep_cancellable(check_stopped, seconds):
     deadline = time.monotonic() + max(0.0, seconds)
     while True:
-        if session.stop_requested:
-            raise RuntimeError("Solver stopped while waiting for FilesYard.")
+        check_stopped()
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return
         await asyncio.sleep(min(0.5, remaining))
 
 
-async def _wait_for_captcha(session, state):
+async def _wait_for_captcha(session, state, check_stopped):
     """Wait for the page's Turnstile callback; reveal the window if needed."""
     if not state.get("captchaRequired") or state.get("captchaReady"):
         return
@@ -121,6 +121,7 @@ async def _wait_for_captcha(session, state):
     attempts = max(1, int(getattr(session, "max_attempts", 1) or 1))
     try:
         for attempt in range(attempts):
+            check_stopped()
             last = attempt == attempts - 1
             wait = session.token_timeout
             if last:
@@ -129,8 +130,7 @@ async def _wait_for_captcha(session, state):
                 wait += session.user_solve_time
             deadline = time.monotonic() + wait
             while True:
-                if session.stop_requested:
-                    raise RuntimeError("Solver stopped while waiting for FilesYard.")
+                check_stopped()
                 poll = _json_object(
                     await session.evaluate(_CAPTCHA_STATE_JS, timeout=5))
                 if poll.get("token"):
@@ -150,11 +150,18 @@ async def _wait_for_captcha(session, state):
         "or complete the check in the browser window.")
 
 
-async def resolve_filesyard(session, link):
+async def resolve_filesyard(session, link, *, check_cancelled):
     """Resolve one FilesYard file page through its download request."""
+    def check_stopped():
+        # The shared solver's shutdown flag does not reflect a single task's
+        # pause, cancellation or scheduled cutoff.
+        check_cancelled()
+        if session.stop_requested:
+            raise RuntimeError("Solver stopped while waiting for FilesYard.")
+
+    check_stopped()
     await session.open(link)
-    if session.stop_requested:
-        raise RuntimeError("Solver stopped while waiting for FilesYard.")
+    check_stopped()
     state = _json_object(await session.evaluate(_PAGE_STATE_JS, timeout=10))
     file_id = state.get("fileId")
     stat_id = state.get("statId")
@@ -176,11 +183,10 @@ async def resolve_filesyard(session, link):
     except (TypeError, ValueError):
         countdown = 0.0
     await _sleep_cancellable(
-        session, max(0.0, min(countdown, _MAX_COUNTDOWN)) + 1.0)
-    await _wait_for_captcha(session, state)
+        check_stopped, max(0.0, min(countdown, _MAX_COUNTDOWN)) + 1.0)
+    await _wait_for_captcha(session, state, check_stopped)
 
-    if session.stop_requested:
-        raise RuntimeError("Solver stopped while waiting for FilesYard.")
+    check_stopped()
     result = _json_object(await session.evaluate(
         _download_js(file_id, stat_id, file_link),
         await_promise=True, timeout=40))
@@ -222,7 +228,8 @@ class FilesYardProvider:
     def resolve(self, url, context):
         return resolve_with_browser(
             url, context, self.transfer_mode,
-            flow=resolve_filesyard, expected_domains=self.domains)
+            flow=partial(resolve_filesyard, check_cancelled=context.check_cancelled),
+            expected_domains=self.domains)
 
 
 FILESYARD = FilesYardProvider()
