@@ -72,6 +72,15 @@ Put every part of one archive in a fresh batch folder. For example, add `photos.
 
 Extraction writes into the batch folder and can overwrite files there. Leave room for both the archives and the unpacked files. **Cancel** during extraction stops the whole batch's extraction and keeps the archives.
 
+### Check archives
+
+Select a batch or check every part of an archive. Right-click the selection and choose one of these actions.
+
+- **Check Archive Parts** looks for missing or duplicate numbers in queued filenames. It works before downloading. A sequence without gaps could still be missing its last part.
+- **Verify Integrity** checks finished files against known sizes and runs a read-only 7-Zip test. You can cancel without changing the queue. A passing test cannot establish who created the archive.
+
+Neither action extracts, deletes or downloads files. An ambiguous result means the check could not identify a specific bad part. Encrypted archives require a separate password-aware tool.
+
 ### Adjust speed and background behavior
 
 In **Tools → Settings → Downloads**, **Max Concurrent Downloads** controls how many files run at once. **Connections per Download** controls how many parts of an eligible file transfer in parallel. If a host keeps rejecting connections, try one file and one connection. **Global Bandwidth Limit** sets a shared budget in MB/s across active desktop downloads. Set it to **Unlimited** to remove the cap.

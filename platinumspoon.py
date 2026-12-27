@@ -70,6 +70,7 @@ from PyQt6.QtCore import (
     Qt, QTimer, QUrl, QEvent, QRectF, QSize, QPointF, QDate, pyqtSignal,
     QLockFile, QByteArray, QThread,
 )
+from archive_checks_ui import check_selection
 from theme_styles import (
     DARK_THEME_QSS, LIGHT_THEME_QSS,
     NAVY_THEME_QSS, COFFEE_THEME_QSS, PLUM_THEME_QSS,
@@ -2430,6 +2431,8 @@ class MainWindow(QMainWindow):
         menu.addAction("[P] Pause", self.pause_selected)
         menu.addAction("[C] Cancel", self.cancel_selected)
         menu.addSeparator()
+        menu.addAction("Check Archive Parts", lambda: check_selection(self, verify=False))
+        menu.addAction("Verify Integrity", lambda: check_selection(self, verify=True))
         menu.addAction("Extract Now", self.manual_extract_selected)
         menu.addAction("Open Folder", self.open_selected_folder)
         if any(t.is_update and t.status == "Completed" for t in self.get_selected_tasks()):
