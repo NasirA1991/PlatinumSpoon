@@ -20,11 +20,13 @@ def assets(tag):
     return {a["name"]: a["digest"] for a in release["assets"] if a["state"] == "uploaded"}
 
 
-def publish(tag, version, directory):
+def publish(tag, version, directory, arch):
+    if arch not in ("arm64", "x86_64"):
+        raise ValueError("Unsupported Mac architecture")
     if tag != f"v{version}" and not tag.startswith(f"v{version}-"):
         raise ValueError("Release tag does not match the package version")
     files = [directory / f"PlatinumSpoon-{version}-macOS-{arch}.{ext}"
-             for arch in ("arm64", "x86_64") for ext in ("dmg", "zip")]
+             for ext in ("dmg", "zip")]
     expected = {}
     for path in files:
         if not path.is_file() or path.is_symlink() or not path.stat().st_size:
@@ -69,4 +71,4 @@ def publish(tag, version, directory):
 
 
 if __name__ == "__main__":
-    publish(sys.argv[1], sys.argv[2], Path(sys.argv[3]))
+    publish(sys.argv[1], sys.argv[2], Path(sys.argv[3]), sys.argv[4])

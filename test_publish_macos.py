@@ -44,14 +44,16 @@ def test_publish_and_retry():
         original = remote["SHA256SUMS"]
         with patch.object(mac, "gh", side_effect=fake_release(remote, fail=True)):
             try:
-                mac.publish("v1.2.3", "1.2.3", root)
+                mac.publish("v1.2.3", "1.2.3", root, "arm64")
             except subprocess.CalledProcessError:
                 assert remote["SHA256SUMS"] == original
             else:
                 raise AssertionError("expected upload failure")
         with patch.object(mac, "gh", side_effect=fake_release(remote)):
-            mac.publish("v1.2.3", "1.2.3", root)
-            mac.publish("v1.2.3", "1.2.3", root)
+            mac.publish("v1.2.3", "1.2.3", root, "arm64")
+            mac.publish("v1.2.3", "1.2.3", root, "arm64")
+            assert len(remote["SHA256SUMS"].splitlines()) == 3
+            mac.publish("v1.2.3", "1.2.3", root, "x86_64")
         assert remote["SHA256SUMS"].startswith(original)
         assert len(remote["SHA256SUMS"].splitlines()) == 5
         for path in root.iterdir():
@@ -62,12 +64,12 @@ def test_reject_missing_or_conflicting_packages():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         fixture(root)
-        path = next(root.iterdir())
+        path = next(root.glob("*arm64.zip"))
         remote = {"SHA256SUMS": b"original", path.name: b"different"}
         with patch.object(mac, "gh", side_effect=fake_release(remote)):
             for tag in ("v1.2.4", "v1.2.3", "v1.2.3"):
                 try:
-                    mac.publish(tag, "1.2.3", root)
+                    mac.publish(tag, "1.2.3", root, "arm64")
                 except ValueError:
                     assert len(remote) == 2 and remote["SHA256SUMS"] == b"original"
                 else:
