@@ -90,9 +90,7 @@ conflicts carefully, run the tests, and update `CHANGELOG.md`.
 
 1. Update the version in `platinumspoon.py`, the metainfo release and the
    fallback `pkgver` in `packaging/aur/platinumspoon-git/PKGBUILD.in`.
-2. Add the matching section to `CHANGELOG.md`. After publishing, refresh the
-   versioned download table and reference links in `README.md` and confirm
-   every link matches an uploaded asset for that version.
+2. Add the matching section to `CHANGELOG.md`.
 3. Run `python scripts/check_versions.py` and
    `python scripts/release_notes.py <version>`.
 4. Run the [test suite](CONTRIBUTING.md#test-your-changes), commit and push `main`.
@@ -108,6 +106,23 @@ if publishing is enabled.
 The optional Flatpak validation workflow runs on manual dispatch or a PR
 labelled `flatpak`. See [packaging](packaging/README.md) for macOS builds,
 [AUR setup](packaging/README.md#aur-setup) and [screenshots](packaging/README.md#screenshots).
+
+### README downloads
+
+**Refresh README downloads** reads the latest stable GitHub release after the
+Release workflow finishes, on release publication or edits, and every four
+hours. It commits only changed download instructions and links in `README.md`
+to `main`. The Actions token needs permission to push to that branch.
+
+Keep the Windows, Linux and source filenames consistent with the
+[release asset list](packaging/README.md#release-assets). A missing required
+file or checksum, a conflicting digest or an older version stops the update.
+Each Mac download appears once its file and checksum are both published.
+After attaching Mac builds and updating `SHA256SUMS`, use **Run workflow**
+on `main` for an immediate refresh or wait for the scheduled check.
+
+To preview locally with the GitHub CLI, run `python scripts/readme_downloads.py`
+and inspect `git diff -- README.md`. The script edits only the local README.
 
 ## Review notes
 

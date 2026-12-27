@@ -1,0 +1,43 @@
+name: Refresh README downloads
+
+on:
+  # Releases created with GITHUB_TOKEN may not trigger a release event.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  release:
+    types: [published, edited]
+  schedule:
+    # Mac assets and revised checksums may be attached separately.
+    - cron: '23 */4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: readme-downloads
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  refresh:
+    if: github.repository == 'NasirA1991/PlatinumSpoon' && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Only run trusted code from main, never the triggering build or tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: Check published assets and refresh links
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/readme_downloads.py
+      - name: Commit README changes
+        run: |
+          git diff --check -- README.md
+          if git diff --quiet -- README.md; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Refresh README downloads for the latest release' -- README.md
+          git push origin HEAD:refs/heads/main
