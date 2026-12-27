@@ -9,7 +9,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import urllib.parse
 
 import nodriver
 import nodriver.cdp as cdp
@@ -17,6 +16,8 @@ import nodriver.cdp as cdp
 from host_providers.browser_adapter import (ProviderFlowBrowser,
                                             UnexpectedNavigationOrigin,
                                             scope_cookies)
+from host_providers.registry import host_matches
+from host_providers.types import UnsupportedLink, _parse_validated
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -42,12 +43,9 @@ async def _evaluate(tab, *args, **kwargs):
 
 def _parsed_http_url(url):
     try:
-        parsed = urllib.parse.urlparse(url)
-    except ValueError:
+        return _parse_validated(url)
+    except UnsupportedLink:
         return None
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return None
-    return parsed
 
 
 def _navigation_allowed(page_url, allowed_domains):
@@ -60,14 +58,8 @@ def _navigation_allowed(page_url, allowed_domains):
     parsed = _parsed_http_url(page_url)
     if parsed is None:
         return False
-    host = parsed.hostname.removesuffix(".").lower()
-    if host.startswith("www."):
-        host = host[4:]
-    for domain in allowed_domains or ():
-        expected = domain.lower().removesuffix(".")
-        if host == expected or host.endswith("." + expected):
-            return True
-    return False
+    return any(host_matches(parsed.hostname, domain)
+               for domain in (allowed_domains or ()))
 
 
 def _page_origin(url):

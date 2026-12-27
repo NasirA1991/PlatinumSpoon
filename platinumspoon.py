@@ -603,8 +603,8 @@ from ui_style import button_style
 from providers import filename_from_link, filename_from_content_disposition
 from host_providers import (
     FileUnavailable, OperationCancelled, ProviderError, ProviderTimeout,
-    TransferMode, TransientProviderError, UnsupportedLink, WorkerContext,
-    default_registry, ensure_declared_mode,
+    ResolutionKind, TransferMode, TransientProviderError, UnsupportedLink,
+    WorkerContext, default_registry, ensure_declared_mode,
 )
 from host_providers.browser_adapter import request_with_safe_redirects
 import dlc as dlc_mod
@@ -5165,6 +5165,10 @@ class MainWindow(QMainWindow):
         try:
             registry = getattr(self, "registry", None) or default_registry()
             provider = registry.lookup(task.link)
+            if provider.resolution_kind is ResolutionKind.BROWSER:
+                if self._stopped(task):
+                    return
+                task.status = "Solving CAPTCHA..."
             resolved = ensure_declared_mode(
                 provider,
                 provider.resolve(task.link, self._resolution_context(task)))
