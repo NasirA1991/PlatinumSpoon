@@ -29,7 +29,7 @@ Choose a ready-to-run download below or [build from source](#build-from-source).
 | | Systems with Flatpak | [Flatpak][flatpak] | Follow the [Flatpak instructions](docs/usage.md#linux-installation-options) to install the KDE runtime and the app. |
 | | Running from a folder | [Portable .tar.gz][portable] | Extract the archive and run **PlatinumSpoon** inside the **PlatinumSpoon** folder. Keep the folder together. |
 | | Arch Linux and derivatives | [platinumspoon-bin](https://aur.archlinux.org/packages/platinumspoon-bin) | Run `paru -S platinumspoon-bin` and launch **PlatinumSpoon** from the application menu. |
-| **macOS** | Apple Silicon (arm64) | Not available yet | [Run from source](#build-from-source). |
+| **macOS** | Apple Silicon (arm64) | [DMG][arm-dmg] · [ZIP][arm-zip] | Open the DMG or unzip the app, then move **PlatinumSpoon** to **Applications**. |
 | | Intel (x86-64) | Not available yet | [Run from source](#build-from-source). |
 
 **Arch Linux** · The AUR package `platinumspoon-bin` installs the same portable Linux archive. You only need one of these options.
@@ -83,5 +83,7 @@ PlatinumSpoon is an independent community fork of [SilverSpoon](https://github.c
 [portable]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-linux-x86_64.tar.gz
 [source]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-source.tar.gz
 [sums]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/SHA256SUMS
+[arm-dmg]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-macOS-arm64.dmg
+[arm-zip]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-macOS-arm64.zip
 
 <!-- end release downloads -->
