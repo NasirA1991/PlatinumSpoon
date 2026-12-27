@@ -1,19 +1,14 @@
 # Adding a download provider
 
-This is the v1.8 contributor guide for the host provider architecture. It
-assumes no prior knowledge of the codebase: if you can write plain Python,
-you can follow it end to end. The worked example below was exercised
-offline against the merged v1.8 tree (commit `967be19`) — its test passes,
-and the whole suite (165 baseline checks + 5 example checks = 170) passes
-with the fictional provider registered.
+Start with the [worked example](#4-worked-example) to add a fictional
+API host in a disposable copy of the repository. You'll write one module,
+register it, extend two registry assertions and run five offline checks.
+The GUI and download engine stay unchanged.
 
-Scope note: v1.8 itself ships exactly four hosts (FileKeeper, BZZHR,
-DataNodes, FuckingFast) plus the direct fallback, and preserves v1.7.2
-behavior for them. New hosts are separate projects — use this guide when
-one of them starts.
-
-Read [DESIGN.md](DESIGN.md) for the why behind every rule summarized here,
-and [ACCEPTANCE.md](ACCEPTANCE.md) for the evidence each change must show.
+For reference, see the [provider contract](#3-the-contract-you-implement),
+[browser flows](#9-browser-providers), [test instructions](#13-testing-your-provider)
+and [submission checklist](#14-submission-checklist). [DESIGN.md](DESIGN.md)
+explains the architecture. [ACCEPTANCE.md](ACCEPTANCE.md) lists release checks.
 
 ## 1. Do you need a provider at all?
 
@@ -33,7 +28,7 @@ handling before the file URL exists.** The shipped providers are:
 
 The two axes are independent declarations:
 
-- `resolution_kind` — **how the link is resolved**: `DIRECT` (no host flow),
+- `resolution_kind` — **how the link is resolved**: `DIRECT` (ordinary links or a simple API request),
   `FORM` (countdown + form, plain HTTP) or `BROWSER` (a solver browser is
   required). It decides CLI eligibility: the CLI accepts a link only when
   `resolution_kind is BROWSER`.
@@ -149,12 +144,11 @@ submitted URL, the resolved URL, cookies and tokens:
 | `TransientProviderError` | navigation/network hiccups | `Error` | yes (≤3, when enabled) |
 | `BrowserUnavailable` | no browser found / browser couldn't start (subclass of `TransientProviderError`) | `Error` | yes (≤3, when enabled) |
 
-## 4. Worked example: Stashbox, a fictional documented-API host
+## 4. Worked example
 
-The fictional host `stashbox.example` publishes one API: a file page
-`/d/<id>` resolves through `GET /api/v1/direct/<id>`, which answers JSON.
-`.example` is the reserved TLD (RFC 2606), so nothing here can ever touch a
-real network or shadow a real host. The fake responses the test serves:
+The fictional host `stashbox.example` maps a file page at `/d/<id>` to
+`GET /api/v1/direct/<id>`. The tests use reserved names for routing and
+send HTTP requests only to a local server on `127.0.0.1`.
 
 | API answer | HTTP | Meaning |
 | --- | --- | --- |
@@ -168,20 +162,18 @@ Stashbox needs one plain HTTP request, no browser and no form, and its
 CDN link needs no cookies — so it declares `DIRECT` + `DIRECT`, making it
 desktop-only (the CLI stays browser-hosts only).
 
+Use a disposable copy. From the repository root in Bash, run the following
+with the project virtual environment already activated. Keep using this
+shell for the rest of the example.
+
+```sh
+example_dir=$(mktemp -d) && git archive HEAD | tar -x -C "$example_dir" && cd "$example_dir"
+```
+
 **Step 1 — create `host_providers/stashbox.py`:**
 
 ```python
-"""Stashbox (stashbox.example): a documented-API host.
-
-Fictional worked example from docs/v1.8/PROVIDER_GUIDE.md. ``.example`` is
-the reserved TLD (RFC 2606), so this host can never collide with a real
-one. The public API is one HTTP GET: a page ``/d/<id>`` resolves through
-``/api/v1/direct/<id>``, which answers JSON with a short-lived signed URL
-on the host's CDN. No browser, no countdown, no cookies: the resolved link
-goes to the ordinary direct downloader (range probing, resume, server
-filename), so this provider is standard-library only like the package
-around it.
-"""
+"""Resolve fictional Stashbox file pages with a single API request."""
 import json
 import urllib.error
 import urllib.parse
@@ -205,8 +197,7 @@ class StashboxProvider:
     __slots__ = ()
     name = "stashbox"
     domains = ("stashbox.example",)
-    # Plain HTTP resolution, no browser and no form -> resolution kind
-    # DIRECT (the CLI stays browser-hosts only, so Stashbox is desktop-only).
+    # Simple API request. Only BROWSER providers are eligible for the CLI.
     resolution_kind = ResolutionKind.DIRECT
     # The CDN's signed URL needs no cookies -> transfer mode DIRECT.
     transfer_mode = TransferMode.DIRECT
@@ -225,12 +216,15 @@ class StashboxProvider:
                 payload = json.loads(response.read().decode("utf-8", "replace"))
         except urllib.error.HTTPError as exc:
             # A late error never overrides a cancellation.
-            context.check_cancelled()
             try:
+                context.check_cancelled()
                 code = json.loads(exc.read().decode("utf-8", "replace")).get("error", "")
-            except Exception:
+            except (ValueError, AttributeError, OSError):
                 code = ""
-            if code in _UNAVAILABLE:
+            finally:
+                exc.close()
+            context.check_cancelled()
+            if isinstance(code, str) and code in _UNAVAILABLE:
                 raise FileUnavailable(_UNAVAILABLE[code]) from None
             if code == "rate_limited":
                 raise TransientProviderError(
@@ -252,7 +246,11 @@ class StashboxProvider:
                 "Stashbox did not return a download link for this file.")
         # ResolvedLink validates the URL, refuses session data for DIRECT
         # mode, copies defensively and redacts its repr.
-        return ResolvedLink(url=direct, mode=self.transfer_mode)
+        try:
+            return ResolvedLink(url=direct, mode=self.transfer_mode)
+        except ValueError:
+            raise TransientProviderError(
+                "Stashbox returned an invalid download address.") from None
 
 
 STASHBOX = StashboxProvider()
@@ -304,9 +302,7 @@ the fixture exercises the real code offline:
 
 Run: python test_stashbox_provider.py
 
-Stashbox lives under ``.example`` (a reserved TLD), so it can never resolve
-on a real network; its fake API answers from a local HTTP fixture on the
-loopback interface. These checks prove the worked example in
+The fake API answers only on the loopback interface. These checks exercise
 docs/v1.8/PROVIDER_GUIDE.md end to end — routing, offline resolution, error
 mapping, cancellation and result guarantees — with no Qt, no browser, no
 live network and no change to the download engine.
@@ -408,7 +404,9 @@ def test_error_mapping_offline():
         "old": (410, {"error": "expired"}),
         "locked": (403, {"error": "password"}),
         "busy": (429, {"error": "rate_limited"}),
-        "broken": (500, "not json at all"),
+        "broken": (500, "unexpected JSON string"),
+        "badcode": (400, {"error": []}),
+        "badurl": (200, {"status": "ok", "url": "file:///invalid"}),
         "noisy": (200, {"status": "ok"}),  # success shape without a URL
     })
     try:
@@ -419,6 +417,8 @@ def test_error_mapping_offline():
             ("locked", FileUnavailable, "password-protected"),
             ("busy", TransientProviderError, "rate-limiting"),
             ("broken", TransientProviderError, None),
+            ("badcode", TransientProviderError, None),
+            ("badurl", TransientProviderError, "invalid download address"),
             ("noisy", FileUnavailable, None),
         )
         for file_id, expected_type, text in cases:
@@ -499,7 +499,7 @@ All routing goes through `ProviderRegistry` (`host_providers/registry.py`),
 and matching is deliberately conservative:
 
 - **Validation before matching.** `lookup()` requires an `http`/`https`
-  scheme, a non-empty host and a valid explicit port; control characters,
+  scheme, a non-empty host and, when specified, a valid port; control characters,
   malformed input and `file://`/`ftp://`/`javascript:` raise
   `UnsupportedLink` (and `supports()` returns `False`) *before* any host
   comparison — and before the scanner's archive-extension heuristic.
@@ -602,7 +602,7 @@ the solver under its shared lock and cleanup, and it sees only the
 
 | Seam member | Use |
 | --- | --- |
-| `session.open(link)` / `session.navigate(link, referrer=…, fresh_tab=…)` | go to pages; the solver enforces your expected origins |
+| `session.open(link)` / `session.navigate(link, referrer=…, fresh_tab=…)` | go to pages; the solver checks the destination hostname against your allowed domains |
 | `session.evaluate(js, await_promise=…, timeout=…)` | probe and drive page state; install fetch hooks |
 | `session.click(selector)` | click a page element |
 | `session.listen_response_urls(cb)` | capture network response URLs (e.g. DataNodes' `dlproxy`) |
@@ -629,17 +629,17 @@ solver's attempt policy stay in charge:
 - `session.user_solve_time` — extra seconds once the window is revealed
   for the user (90).
 
-Example: `deadline = session.token_timeout * session.max_attempts +
-session.user_solve_time`, polling once a second and checking
-`session.stop_requested` each tick. When the deadline passes, raise
+For example, use a wait budget of `session.token_timeout * session.max_attempts +
+session.user_solve_time` seconds. Add it to the current monotonic time to
+get a deadline. Check `session.stop_requested` on each poll. When the deadline passes, raise
 `ProviderTimeout` with a fixed message. Call `reveal()` after the silent
 window elapses so the user can complete an interactive check, and `hide()`
 once it passes — `reveal`/`hide` drive the same "Waiting for you to solve
 CAPTCHA" status as v1.7.2.
 
-**Expected origins.** `expected_domains` becomes the navigation allow-list:
-the solver refuses to land on any origin outside your declared domains and
-raises `UnexpectedNavigationOrigin` (a typed transient error carrying only
+**Allowed domains.** `expected_domains` becomes the navigation allow-list:
+the solver checks the resulting hostname against your domains and
+raises `UnexpectedNavigationOrigin` on a mismatch (a transient error carrying only
 the origin). Catch it when the host legitimately redirects to a partner —
 BZZHR reopens with the partner as referrer — otherwise let it propagate as
 a safe failure.
@@ -684,29 +684,18 @@ architecture scopes them tightly — preserve every rule:
 
 ## 11. Why subdomain routing and strict origin checks differ
 
-The registry matches subdomains on purpose; the redirect and cookie checks
-refuse them on purpose. They answer different questions:
+For a link on `files.stashbox.example`, three checks serve different purposes.
 
-- **Routing asks "which code runs?"** A subdomain serves the same site as
-  its parent — `cdn.danodes.to` is DataNodes' CDN — so dot-boundary
-  matching sends it to the datanodes flow. Being broad here is correct:
-  the same host machinery should handle the whole domain family.
-- **Credentials ask "where may this secret go?"** The solver's cookies
-  were earned on one exact origin. `same_origin` therefore requires
-  scheme, host **and port** equality — `cdn.host.example` → `host.example`
-  is a different origin, and a redirect that crosses origins drops the
-  cookies instead of forwarding them. Being strict here is correct: a
-  compromised or redirected host page must not be able to drag a
-  Cloudflare session to another origin, and "same provider" never implies
-  "same origin".
-
-So "same provider" and "same origin" are two independent judgments, and
-both are enforced in the same request: the registry may route
-`cdn.danodes.to` to the DataNodes provider, while the transfer layer
-independently re-checks the origin of every hop before any cookie moves.
-The cookie layer adds its own third rule — RFC 6265 host-only vs
-dotted-domain cookies (§10) — which is about cookie correctness, not
-routing, and applies per cookie rather than per host.
+1. **Routing** chooses a provider. A declaration for `stashbox.example`
+   includes its subdomains unless a more specific provider claims one.
+2. **Cookie selection** uses the destination host, path and scheme. A
+   host-only cookie for `stashbox.example` stays on that host. A cookie
+   scoped to `.stashbox.example` can also match its subdomains.
+3. **Redirects** compare each hop to the resolved URL's original scheme,
+   hostname and effective port. A redirect from `files.stashbox.example`
+   to `stashbox.example` changes the origin. The session transport drops
+   the supplied cookies on that hop even though both URLs route to the
+   same provider.
 
 ## 12. Packaging
 
@@ -715,10 +704,11 @@ Nothing to edit for a new provider — but know why it stays that way:
 - **AUR** (`packaging/aur/platinumspoon-git/PKGBUILD.in`) installs the
   root-level modules and the whole subpackage with
   `install -Dm0644 -t "$_dir/host_providers" host_providers/*.py` — the
-  wildcard picks up a new module automatically. The staged-install
-  invariant (importing `providers` and `host_providers` from outside the
-  checkout resolves both into the staged directory) is asserted by
-  `test_provider_core.py`.
+  wildcard picks up a new module automatically. The core test checks that
+  both modules share a directory. To verify an actual staged install, run Python from
+  outside the checkout with the staged directory on `PYTHONPATH` and
+  confirm both `providers.__file__` and `host_providers.__file__` point
+  inside it.
 - **PyInstaller / AppImage / Flatpak** follow the static imports from the
   facade and `__init__.py`; no `--hidden-import`, no dynamic loading.
   Keep imports static in your module too.
@@ -736,9 +726,9 @@ for the archive tests):
 
 ```sh
 python scripts/check_versions.py
-python -m compileall -q *.py scripts
+python -m compileall -q *.py scripts host_providers
 for t in test_*.py; do
-    echo "== $t ="
+    echo "== $t =="
     python "$t" || exit 1
 done
 ```
