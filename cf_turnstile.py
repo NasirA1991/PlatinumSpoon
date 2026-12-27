@@ -14,6 +14,9 @@ import urllib.parse
 import nodriver
 import nodriver.cdp as cdp
 
+from host_providers.browser_adapter import (UnexpectedNavigationOrigin,
+                                            scope_cookies)
+
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
@@ -34,6 +37,161 @@ def _unwrap_remote(raw):
 
 async def _evaluate(tab, *args, **kwargs):
     return _unwrap_remote(await tab.evaluate(*args, **kwargs))
+
+
+def _parsed_http_url(url):
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    return parsed
+
+
+def _navigation_allowed(page_url, allowed_domains):
+    """True when *page_url* is on one of the provider-supplied domains.
+
+    Matching mirrors the registry: normalized hostname, leading ``www.``
+    stripped, exact or dot-boundary suffix. The solver never owns a host list;
+    providers pass their declared domains through the browser session seam.
+    """
+    parsed = _parsed_http_url(page_url)
+    if parsed is None:
+        return False
+    host = parsed.hostname.removesuffix(".").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    for domain in allowed_domains or ():
+        expected = domain.lower().removesuffix(".")
+        if host == expected or host.endswith("." + expected):
+            return True
+    return False
+
+
+def _page_origin(url):
+    parsed = _parsed_http_url(url)
+    if parsed is None:
+        return None
+    host = parsed.hostname.lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is None or (
+            parsed.scheme == "http" and port == 80) or (
+            parsed.scheme == "https" and port == 443):
+        return f"{parsed.scheme}://{host}"
+    return f"{parsed.scheme}://{host}:{port}"
+
+
+class _BrowserPageSession:
+    """Concrete browser-session seam for provider page flows.
+
+    One instance is created per resolution attempt inside the solver's
+    asyncio lock. Host modules use only these page primitives; they never
+    touch nodriver, the browser lock, the asyncio loop, or the sync/async
+    bridge directly.
+    """
+
+    def __init__(self, solver, allowed_domains):
+        self._solver = solver
+        self._allowed_domains = tuple(
+            str(domain).lower().removesuffix(".")
+            for domain in (allowed_domains or ()))
+        self._tab = None
+
+    @property
+    def token_timeout(self):
+        return self._solver.TOKEN_TIMEOUT
+
+    @property
+    def max_attempts(self):
+        return self._solver.MAX_ATTEMPTS
+
+    @property
+    def user_solve_time(self):
+        return self._solver.USER_SOLVE_TIME
+
+    @property
+    def stop_requested(self):
+        return bool(self._solver._stop_requested)
+
+    @property
+    def revealed(self):
+        return bool(self._solver._revealed)
+
+    async def open(self, link):
+        """Initial navigation: one shared restart-and-retry on navigation
+        failure, then the normal settle delay. Origin mismatches propagate so
+        a provider (BZZHR) can apply its partner-redirect policy."""
+        try:
+            await self._solver._navigate(
+                link, allowed_domains=self._allowed_domains)
+        except UnexpectedNavigationOrigin:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "TurnstileSolver: initial navigation failed (%s); restarting browser",
+                type(exc).__name__)
+            await self._solver._close_browser()
+            await self._solver._ensure_browser()
+            await self._solver._navigate(
+                link, allowed_domains=self._allowed_domains)
+        await asyncio.sleep(2)
+        self._tab = self._solver._tab
+
+    async def navigate(self, link, *, referrer=None, fresh_tab=False):
+        if fresh_tab:
+            self._solver._tab = None
+        self._tab = await self._solver._navigate(
+            link, referrer=referrer, allowed_domains=self._allowed_domains)
+
+    async def evaluate(self, script, *, await_promise=False, timeout=None):
+        kwargs = {"return_by_value": True}
+        if await_promise:
+            kwargs["await_promise"] = True
+
+        async def call():
+            return await _evaluate(self._tab, script, **kwargs)
+
+        if timeout is not None:
+            return await asyncio.wait_for(call(), timeout=timeout)
+        return await call()
+
+    async def click(self, selector, *, timeout=3):
+        button = await self._tab.select(selector, timeout=timeout)
+        await button.click()
+
+    async def listen_response_urls(self, callback):
+        def on_event(event):
+            try:
+                url = event.response.url
+            except Exception:
+                return
+            callback(url)
+
+        self._tab.add_handler(cdp.network.ResponseReceived, on_event)
+        await self._tab.send(cdp.network.enable())
+
+    async def reveal(self):
+        await self._solver._ask_user(self._tab)
+
+    async def hide(self):
+        await self._solver._user_done(self._tab)
+
+    async def user_agent(self):
+        raw = await self.evaluate("JSON.stringify(navigator.userAgent)")
+        if isinstance(raw, str):
+            try:
+                return json.loads(raw)
+            except Exception:
+                return raw
+        return str(raw)
+
+    async def cookies_for(self, destination_url):
+        raw_cookies = await self._solver._browser.cookies.get_all()
+        return scope_cookies(raw_cookies, destination_url)
 
 
 _TRANSIENT_BROWSER_ERROR_MARKERS = (
@@ -144,6 +302,9 @@ def find_browsers():
 class TurnstileSolver:
     MAX_ATTEMPTS = 2
     RESOLVE_TRIES = 2
+    # Advertises the provider page-flow seam to the adapter. Older/fake
+    # browser services without this marker keep the get_direct_link path.
+    provider_flow_api = True
     # Extra time the user gets once the window is shown for a check that
     # didn't pass on its own (an interactive "Verify you are human").
     USER_SOLVE_TIME = 90
@@ -204,7 +365,8 @@ class TurnstileSolver:
                 if inspect.isawaitable(result):
                     await asyncio.wait_for(result, timeout=3.0)
             except Exception as e:
-                logger.error("TurnstileSolver: error stopping browser gracefully: %s", e)
+                logger.error("TurnstileSolver: error stopping browser gracefully (%s)",
+                             type(e).__name__)
                 # Force kill the underlying process if gracefully stopping failed
                 try:
                     if hasattr(self._browser, "config") and hasattr(self._browser.config, "browser_process"):
@@ -213,7 +375,8 @@ class TurnstileSolver:
                             proc.kill()
                             logger.info("TurnstileSolver: browser process force killed")
                 except Exception as kill_e:
-                    logger.error("TurnstileSolver: failed to force kill browser: %s", kill_e)
+                    logger.error("TurnstileSolver: failed to force kill browser (%s)",
+                                 type(kill_e).__name__)
             self._browser = None
             self._tab = None
 
@@ -238,7 +401,8 @@ class TurnstileSolver:
             else:
                 subprocess.run(["pkill", "-f", marker], capture_output=True, timeout=10)
         except Exception as e:
-            logger.warning("TurnstileSolver: could not clean up stray browser processes: %s", e)
+            logger.warning("TurnstileSolver: could not clean up stray browser processes (%s)",
+                           type(e).__name__)
 
     async def _start_with_retries(self, bp):
         for attempt in range(1, self.LAUNCH_TRIES + 1):
@@ -271,7 +435,7 @@ class TurnstileSolver:
                 if attempt == self.LAUNCH_TRIES:
                     raise
                 logger.warning("TurnstileSolver: start attempt %s/%s failed (%s); retrying",
-                               attempt, self.LAUNCH_TRIES, e)
+                               attempt, self.LAUNCH_TRIES, type(e).__name__)
                 await asyncio.sleep(1)
 
     async def _ensure_browser(self):
@@ -335,7 +499,7 @@ class TurnstileSolver:
                 return
             except Exception as e:
                 last_err = e
-                logger.warning("TurnstileSolver: %s failed: %s", bp, e)
+                logger.warning("TurnstileSolver: %s failed (%s)", bp, type(e).__name__)
                 self._browser = None
         detail = [ln.strip() for ln in str(last_err or "").splitlines()
                   if ln.strip() and set(ln.strip()) != {"-"}]
@@ -343,7 +507,7 @@ class TurnstileSolver:
             "Couldn't start the CAPTCHA browser. Close all Edge/Chrome windows and retry, "
             f"or turn on Settings > Show solver browser. (Last error: {detail[0] if detail else 'unknown'})")
 
-    async def _navigate(self, link, referrer=None):
+    async def _navigate(self, link, referrer=None, allowed_domains=()):
         if self._tab is None:
             logger.info("TurnstileSolver: retained tab missing; recreating")
             try:
@@ -353,9 +517,7 @@ class TurnstileSolver:
 
         tab = self._tab
         targets_before = len(self._browser.targets)
-        logger.info(
-            "TurnstileSolver: navigating tab to %s; targets_before=%s", link, targets_before,
-        )
+        logger.info("TurnstileSolver: navigating tab; targets_before=%s", targets_before)
         try:
             if referrer:
                 # Same as following a link on the referrer's page.
@@ -364,9 +526,11 @@ class TurnstileSolver:
                 await asyncio.wait_for(tab.get(link), timeout=15.0)
             await asyncio.sleep(2)
         except Exception as e:
-            logger.warning("TurnstileSolver: navigation timed out or failed (%s). Tab is likely dead.", e)
+            logger.warning(
+                "TurnstileSolver: navigation timed out or failed (%s); tab is likely dead.",
+                type(e).__name__)
             self._tab = None
-            raise RuntimeError("Tab navigation failed/hung.")
+            raise RuntimeError("Tab navigation failed/hung.") from None
 
         await self._browser.update_targets()
         logger.info(
@@ -383,15 +547,17 @@ class TurnstileSolver:
         except Exception:
             page_url = ""
 
-        # bzzhr.to may send the browser to the uploader's partner site;
-        # _resolve_bzzhr_async handles that, so it isn't a hijack there.
-        if not (page_url.startswith("https://fuckingfast.co/") or "datanodes.to" in page_url
-                or "bzzhr.to" in page_url or ("bzzhr.to" in link and page_url.startswith("http"))):
-            logger.warning("TurnstileSolver: unexpected URL after navigation: %s; tab might be hijacked or blank.", page_url)
+        if not _navigation_allowed(page_url, allowed_domains):
+            logger.warning(
+                "TurnstileSolver: navigation left the provider's allowed origins; "
+                "tab might be hijacked or blank.")
             self._tab = None
+            origin = _page_origin(page_url)
+            if origin:
+                raise UnexpectedNavigationOrigin(origin)
             raise RuntimeError("Tab hijacked or failed to load correct URL.")
             
-        logger.info("TurnstileSolver: page loaded: %s", page_url)
+        logger.info("TurnstileSolver: page loaded on an allowed origin")
         return tab
 
     async def _ask_user(self, tab):
@@ -406,7 +572,8 @@ class TurnstileSolver:
                 await tab.set_window_state(left=50, top=50, width=500, height=550, state="normal")
             await tab.bring_to_front()
         except Exception as e:
-            logger.warning("TurnstileSolver: could not show the window: %s", e)
+            logger.warning("TurnstileSolver: could not show the window (%s)",
+                           type(e).__name__)
         if self._notify:
             self._notify(True)
 
@@ -419,448 +586,86 @@ class TurnstileSolver:
             if not self.show_window:
                 await tab.set_window_state(left=-32000, top=-32000, width=500, height=550, state="normal")
         except Exception as e:
-            logger.warning("TurnstileSolver: could not hide the window: %s", e)
+            logger.warning("TurnstileSolver: could not hide the window (%s)",
+                           type(e).__name__)
         if self._notify:
             self._notify(False)
 
-    # FuckingFast's current page has no Turnstile widget to wait for: DOWNLOAD
-    # is an htmx link (hx-post="/f/<id>/go") and the answer arrives as an
-    # HX-Redirect header on that request. This records the header and cancels
-    # htmx's own redirect so the solver browser never starts downloading the file.
-    _FF_HOOK_JS = """
-        (() => {
-            if (window.__ff) return 'already';
-            window.__ff = {redirect: null, status: null, body: '', responses: 0};
-            const onLoad = e => {
-                const x = e.detail && e.detail.xhr;
-                if (!x) return;
-                window.__ff.responses++;
-                window.__ff.status = x.status;
-                window.__ff.body = String(x.responseText || '').slice(0, 200);
-                const h = x.getResponseHeader('HX-Redirect');
-                if (h) { window.__ff.redirect = h; e.preventDefault(); }
-            };
-            for (const name of ['htmx:beforeOnLoad', 'htmx:before-on-load'])
-                document.addEventListener(name, onLoad, true);
-            return 'ok';
-        })()
-    """
-
-    async def _click_fuckingfast_download(self, link, tab):
-        waited = self.TOKEN_TIMEOUT * self.MAX_ATTEMPTS + self.USER_SOLVE_TIME
-        state = {}
-        for attempt in range(self.MAX_ATTEMPTS):
-            last = attempt == self.MAX_ATTEMPTS - 1
-            if attempt:
-                logger.warning("TurnstileSolver (FuckingFast): no link yet; reloading the page")
-                self._tab = None
-                tab = await self._navigate(link)
-            await _evaluate(tab, self._FF_HOOK_JS, return_by_value=True)
-            if last:
-                # Last attempt: show the window so the user can click too.
-                await self._ask_user(tab)
-            wait = self.TOKEN_TIMEOUT + (self.USER_SOLVE_TIME if last else 0)
-            clicks = 0
-            for i in range(wait):
-                if self._stop_requested:
-                    raise RuntimeError("Solver stopped while waiting for the download link.")
-                # The page's first click only opens an ad (popups are blocked
-                # here); click again every few seconds until the link arrives.
-                if clicks < 3 and i % 5 == 0:
-                    try:
-                        button = await tab.select('a[hx-post*="/go"]', timeout=3)
-                        await button.click()
-                        clicks += 1
-                        logger.info("TurnstileSolver (FuckingFast): clicked DOWNLOAD (%s)", clicks)
-                    except Exception as e:
-                        logger.warning("TurnstileSolver (FuckingFast): could not click DOWNLOAD: %s", e)
-                try:
-                    raw = await asyncio.wait_for(_evaluate(
-                        tab, "JSON.stringify(window.__ff || null)", return_by_value=True), timeout=2.0)
-                    state = json.loads(raw) if isinstance(raw, str) else {}
-                except Exception:
-                    state = {}
-                if state and state.get("redirect"):
-                    logger.info("TurnstileSolver (FuckingFast): got the download link after %ss", i + 1)
-                    await self._user_done(tab)
-                    return urllib.parse.urljoin(link, state["redirect"])
-                await asyncio.sleep(1)
-        raise RuntimeError(
-            f"FuckingFast did not return a download link after {waited} seconds "
-            f"(last response: HTTP {(state or {}).get('status')}). "
-            "The page's check may not have been completed in the browser window.")
-
-    async def _resolve_fuckingfast_async(self, link, tab):
-        file_id = link.split("/")[-1].split("#")[0]
-        # A #fragment in HX-Current-URL/Referer makes the host's /go verification
-        # reject the request (403); strip it for the POST headers.
-        base_url = link.split("#")[0]
-        has_button = await _evaluate(
-            tab,
-            "JSON.stringify(!!document.querySelector('a[hx-post*=\"/go\"]'))",
-            return_by_value=True,
-        )
-        if has_button == "true":
-            return await self._click_fuckingfast_download(link, tab)
-        challenge_state = await _evaluate(tab,
-            "JSON.stringify({token:window.turnstileToken||"
-            "document.querySelector('[name=\"cf-turnstile-response\"]')?.value||'',"
-            "hasWidget:!!(document.querySelector('.cf-turnstile')||"
-            "document.querySelector('[name=\"cf-turnstile-response\"]')||"
-            "document.querySelector('iframe[src*=\"turnstile\"]'))})",
-            return_by_value=True,
-        )
-        try:
-            challenge_state = json.loads(challenge_state) if isinstance(challenge_state, str) else {}
-        except (TypeError, ValueError):
-            challenge_state = {}
-
-        token = challenge_state.get("token", "")
-        has_widget = bool(challenge_state.get("hasWidget"))
-        logger.info("TurnstileSolver (FuckingFast): has_widget=%s token_present=%s", has_widget, bool(len(token) > 20))
-
-        if has_widget and len(token) <= 20:
-            for attempt in range(self.MAX_ATTEMPTS):
-                last = attempt == self.MAX_ATTEMPTS - 1
-                # The last attempt runs with the window shown, so it also gets
-                # time for the user to click an interactive check.
-                wait = self.TOKEN_TIMEOUT + (self.USER_SOLVE_TIME if last else 0)
-                for i in range(wait):
-                    if self._stop_requested:
-                        raise RuntimeError("Solver stopped while waiting for token.")
-                    try:
-                        raw = await asyncio.wait_for(_evaluate(tab,
-                            "JSON.stringify(window.turnstileToken || "
-                            "document.querySelector('[name=\"cf-turnstile-response\"]')?.value || null)",
-                            return_by_value=True,
-                        ), timeout=2.0)
-                    except Exception:
-                        raw = None
-                        
-                    if isinstance(raw, str):
-                        try:
-                            token = json.loads(raw)
-                        except (TypeError, ValueError):
-                            token = None
-                        if isinstance(token, str) and len(token) > 20:
-                            logger.info("TurnstileSolver (FuckingFast): token received after %ss", i + 1)
-                            break
-                    if i % 5 == 0:
-                        logger.info("TurnstileSolver (FuckingFast): waiting for token; attempt=%s elapsed=%ss", attempt + 1, i)
-                    await asyncio.sleep(1)
-                    
-                if isinstance(token, str) and len(token) > 20:
-                    break
-                    
-                if not last:
-                    logger.warning("TurnstileSolver (FuckingFast): no token yet; reloading with the window shown")
-                    self._tab = None
-                    tab = await self._navigate(link)
-                    await self._ask_user(tab)
-                    await asyncio.sleep(3)
-
-            if not isinstance(token, str) or len(token) <= 20:
-                waited = self.TOKEN_TIMEOUT * self.MAX_ATTEMPTS + self.USER_SOLVE_TIME
-                raise RuntimeError(
-                    f"Cloudflare Turnstile was not completed after {waited} seconds. "
-                    "Your IP may be flagged, or the check in the browser window wasn't completed."
-                )
-            await self._user_done(tab)
-
-        fetch_js = (
-            "(async()=>{const r=await fetch('/f/" + file_id + "/go',"
-            "{method:'POST',headers:{'HX-Request':'true','HX-Target':'',"
-            "'HX-Current-URL':'" + base_url + "','Referer':'" + base_url + "'},"
-            "body:new URLSearchParams({'cf-turnstile-response':window.turnstileToken||"
-            "document.querySelector('[name=\"cf-turnstile-response\"]')?.value||''})});"
-            "const h=r.headers.get('Hx-Redirect')||r.headers.get('hx-redirect');"
-            "const t=await r.text();"
-            "return JSON.stringify({status:r.status,hxRedirect:h,"
-            "bodyLen:t.length,bodyHead:t.substring(0,200)});})()"
-        )
-
-        raw = await _evaluate(tab, fetch_js, await_promise=True, return_by_value=True)
-
-        if isinstance(raw, dict):
-            result = raw
-        elif isinstance(raw, str):
-            try:
-                result = json.loads(raw)
-            except Exception:
-                result = json.loads(raw.replace("\\'", "'").replace('\\"', '"'))
-        else:
-            raise RuntimeError(f"Unexpected fetch result type: {type(raw)}")
-
-        status = result.get("status")
-        direct_url = result.get("hxRedirect")
-        logger.info(
-            "TurnstileSolver (FuckingFast): POST /go status=%s redirect=%s body=%s",
-            status, bool(direct_url), result.get("bodyHead", "")[:200],
-        )
-        if status != 200 or not direct_url:
-            raise RuntimeError(
-                f"Could not resolve direct link. POST /go returned HTTP {status}. "
-                f"Response: {result.get('bodyHead', '')}"
-            )
-        return direct_url
-
-    #   step 1  "Continue to Download" (#method_free, enabled after a short
-    #           "Preparing File" animation) -> form POST op=download1
-    #   step 2  Turnstile widget; the button only renders once it passes:
-    #           "Free Download" -> countdown ("Ready in Ns") -> "Start Download"
-    #           -> fetch POST op=download2 answering JSON {url}
-    # Each page load wipes window state, so the fetch hook is (re)installed on
-    # every tick. The hook keeps the URL and hands the page an empty reply, so
-    # the solver's own browser never starts downloading the file itself.
-    _DATANODES_STEP_JS = """
-        JSON.stringify((() => {
-            if (!window.__dn_hooked) {
-                window.__dn_hooked = true;
-                window.__dn_direct_url = null;
-                const origFetch = window.fetch;
-                window.fetch = async function(...args) {
-                    const resp = await origFetch.apply(this, args);
-                    try {
-                        const data = await resp.clone().json();
-                        if (data && data.url) {
-                            window.__dn_direct_url = decodeURIComponent(data.url);
-                            return new Response('{}', {status: 200, headers: {'Content-Type': 'application/json'}});
-                        }
-                    } catch (e) {}
-                    return resp;
-                };
-            }
-            if (window.__dn_direct_url) {
-                return {url: window.__dn_direct_url};
-            }
-            const links = Array.from(document.querySelectorAll('a')).map(a => a.href).filter(h => h && (h.includes('dlproxy') || h.includes('.rar') || (h.includes(':8080') && !h.includes('datanodes.to/app'))));
-            if (links.length) {
-                return {url: links[0]};
-            }
-            const hasCaptcha = !!document.querySelector('.cf-turnstile, iframe[src*="turnstile"]');
-            const btns = Array.from(document.querySelectorAll('button, input[type="submit"]'));
-            for (const b of btns) {
-                // First line only: the buttons carry a subtitle ("Standard speed").
-                const txt = (b.innerText || b.value || '').trim().split('\\n')[0].trim();
-                if (!/^(Continue to Download|Free Download|Start Download)/i.test(txt)) continue;
-                // Disabled while "Preparing File" runs; give a click 5 s to take effect.
-                if (b.disabled || !b.offsetParent || Date.now() - (+b.dataset.dnClicked || 0) < 5000) {
-                    return {waiting: txt, hasCaptcha};
-                }
-                b.dataset.dnClicked = Date.now();
-                b.scrollIntoView({behavior: 'instant', block: 'center'});
-                b.click();
-                return {clicked: txt, hasCaptcha};
-            }
-            return {hasCaptcha};
-        })())
-    """
-
-    async def _resolve_datanodes_async(self, link, tab):
-        direct_url = None
-
-        def on_network_response(event: cdp.network.ResponseReceived):
-            nonlocal direct_url
-            url = event.response.url
-            if any(keyword in url for keyword in ['dlproxy', '/d/', '.rar']) and 'datanodes.to' not in url:
-                direct_url = url
-                logger.info("TurnstileSolver (DataNodes): captured direct URL via CDP network: %s", direct_url[:60])
-
-        tab.add_handler(cdp.network.ResponseReceived, on_network_response)
-        await tab.send(cdp.network.enable())
-
-        logger.info("TurnstileSolver (DataNodes): working through download steps...")
-        # Turnstile gets reveal_after seconds to pass on its own, then the window
-        # is shown and the user gets USER_SOLVE_TIME more to complete it.
-        reveal_after = max(10, self.TOKEN_TIMEOUT)
-        captcha_timeout = reveal_after + self.USER_SOLVE_TIME
-        # Step 1 animation (~10 s) + Turnstile + countdown (~10 s) + POST;
-        # extended below if the user is asked to solve the check.
-        deadline = asyncio.get_running_loop().time() + max(30, self.TOKEN_TIMEOUT + 15) + 45
-        captcha_since = None
-        state = {}
-        while not direct_url:
-            if self._stop_requested:
-                raise RuntimeError("Solver stopped while waiting for DataNodes download link.")
-            now = asyncio.get_running_loop().time()
-            if now > deadline:
-                break
-            await asyncio.sleep(1)
-            try:
-                state = json.loads(await _evaluate(tab, self._DATANODES_STEP_JS)) or {}
-            except Exception:
-                # Mid-navigation (step 1 submits a form); try again next tick.
-                continue
-
-            if state.get("url"):
-                direct_url = state["url"]
-                logger.info("TurnstileSolver (DataNodes): captured direct URL from page state: %s", direct_url[:60])
-                break
-            if state.get("clicked"):
-                logger.info("TurnstileSolver (DataNodes): clicked '%s'", state["clicked"])
-
-            # Turnstile showing with no download button yet means it hasn't passed.
-            if state.get("hasCaptcha") and not (state.get("clicked") or state.get("waiting")):
-                captcha_since = captcha_since or now
-                if now - captcha_since > reveal_after and not self._revealed:
-                    await self._ask_user(tab)
-                    deadline += self.USER_SOLVE_TIME
-                if now - captcha_since > captcha_timeout:
-                    raise RuntimeError(
-                        f"DataNodes Turnstile was not completed after {captcha_timeout} seconds. "
-                        "Your IP may be flagged, or the check in the browser window wasn't completed."
-                    )
-            else:
-                captcha_since = None
-                await self._user_done(tab)  # passed (no-op if it was never shown)
-
-        if not direct_url:
-            raise RuntimeError(
-                "DataNodes did not produce a direct download link "
-                f"(last step seen: {state.get('clicked') or state.get('waiting') or 'no download button'}). "
-                "The page layout may have changed."
-            )
-
-        return direct_url
-
-    # bzzhr.to: the whole site sits behind a Cloudflare "Just a moment..." page;
-    # past it, the file page's "Download File" button is an htmx GET
-    # (/<code>/download?t=<signed>) answering 204 with an HX-Redirect to the file.
-    _BZZHR_STATE_JS = """
-        JSON.stringify((() => {
-            const btn = document.querySelector('a.download-btn[hx-get]');
-            return {
-                origin: location.origin,
-                href: btn ? btn.getAttribute('hx-get') : null,
-                challenge: !btn && (/just a moment/i.test(document.title)
-                    || !!document.querySelector('iframe[src*="challenges.cloudflare.com"], [name="cf-turnstile-response"]')),
-            };
-        })())
-    """
-
-    async def _resolve_bzzhr_async(self, link, tab):
-        # Cloudflare gets reveal_after seconds to clear on its own, then the
-        # window is shown and the user gets USER_SOLVE_TIME more.
-        reveal_after = max(10, self.TOKEN_TIMEOUT)
-        challenge_timeout = reveal_after + self.USER_SOLVE_TIME
-        loop = asyncio.get_running_loop()
-        start = loop.time()
-        challenge_since = None
-        href = None
-        partner = None
-        parsed = urllib.parse.urlparse(link)
-        link_origin = f"{parsed.scheme}://{parsed.netloc}"
-        while href is None:
-            if self._stop_requested:
-                raise RuntimeError("Solver stopped while waiting for the bzzhr.to page.")
-            await asyncio.sleep(1)
-            now = loop.time()
-            try:
-                state = json.loads(await _evaluate(tab, self._BZZHR_STATE_JS)) or {}
-            except Exception:
-                continue  # mid-navigation (the challenge reloads the page)
-            if state.get("href"):
-                href = state["href"]
-                break
-            if state.get("origin") and state["origin"] != link_origin:
-                # bzzhr only serves a partner's upload to visitors coming from
-                # the partner's site; anyone else is sent there (seen: uploader
-                # pages -> partner site). Come back the way a click on that site
-                # would, with it as the referrer.
-                if partner:
-                    raise RuntimeError(
-                        f"bzzhr.to keeps sending the browser to {state.get('origin')} instead of the file page.")
-                partner = state["origin"] + "/"
-                logger.info("TurnstileSolver (bzzhr): sent to %s; reopening the link with it as referrer", partner)
-                tab = await self._navigate(link, referrer=partner)
-                start, challenge_since = loop.time(), None
-                continue
-            if state.get("challenge"):
-                challenge_since = challenge_since or now
-                if now - challenge_since > reveal_after and not self._revealed:
-                    await self._ask_user(tab)
-                if now - challenge_since > challenge_timeout:
-                    raise RuntimeError(
-                        f"bzzhr.to's Cloudflare check was not completed after {challenge_timeout} seconds. "
-                        "Your IP may be flagged, or the check in the browser window wasn't completed.")
-            elif now - start > 30:
-                raise RuntimeError(
-                    "The bzzhr.to page has no download button. The file may have been removed, "
-                    "or the page layout changed.")
-        await self._user_done(tab)
-        logger.info("TurnstileSolver (bzzhr): page ready; requesting download link")
-
-        raw = await _evaluate(tab,
-            "(async () => { const r = await fetch(" + json.dumps(href) + ", {headers: "
-            "{'HX-Request': 'true', 'HX-Current-URL': location.href}, redirect: 'manual'});"
-            " return JSON.stringify({status: r.status, hx: r.headers.get('HX-Redirect')}); })()",
-            await_promise=True, return_by_value=True,
-        )
-        result = json.loads(raw) if isinstance(raw, str) else (raw or {})
-        if not result.get("hx"):
-            raise RuntimeError(
-                f"bzzhr.to didn't return a download link (HTTP {result.get('status')}). "
-                "The link may have expired or the file is unavailable.")
-        return urllib.parse.urljoin(link, result["hx"])
-
-    async def _resolve_direct_link_async(self, link, notify=None):
+    async def _resolve_provider_flow_async(self, link, flow, notify,
+                                           expected_domains):
         async with self._browser_lock:
             self._notify, self._revealed = notify, False
             await self._ensure_browser()
+            session = _BrowserPageSession(self, expected_domains)
             try:
-                logger.info("TurnstileSolver: resolving %s", link)
-                tab = await self._navigate(link)
-            except Exception as e:
-                logger.error("TurnstileSolver: initial navigation failed: %s", e)
-                await self._close_browser()
-                await self._ensure_browser()
-                tab = await self._navigate(link)
-
-            await asyncio.sleep(2)
-
-            try:
-                if "datanodes.to" in link.lower():
-                    direct_url = await self._resolve_datanodes_async(link, tab)
-                elif "bzzhr.to" in link.lower():
-                    direct_url = await self._resolve_bzzhr_async(link, tab)
-                else:
-                    direct_url = await self._resolve_fuckingfast_async(link, tab)
+                direct_url = await flow(session, link)
             finally:
                 # Never leave the window on screen (a failure closes the browser).
                 if self._revealed and self._tab is not None:
-                    await self._user_done(self._tab)
+                    try:
+                        await self._user_done(self._tab)
+                    except Exception:
+                        pass
                 self._notify, self._revealed = None, False
 
-            ua_raw = await _evaluate(tab, "JSON.stringify(navigator.userAgent)", return_by_value=True)
-            user_agent = json.loads(ua_raw) if isinstance(ua_raw, str) else str(ua_raw)
-
-            raw_cookies = await self._browser.cookies.get_all()
-            cookies = {c.name: c.value for c in raw_cookies}
-
+            if not isinstance(direct_url, str):
+                direct_url = ""
+            session._tab = self._tab
+            user_agent = await session.user_agent()
+            cookies = await session.cookies_for(direct_url)
             self._user_agent = user_agent
             self._cookies = cookies
-            logger.info("TurnstileSolver: resolved -> %s", direct_url[:60])
-            
+            logger.info("TurnstileSolver: provider flow resolved")
+
             # Navigating back to about:blank cleans up the solver window visually
             # and prevents the page from continuing to execute scripts or use RAM
             # while waiting for the next link.
             try:
-                await self._tab.get("about:blank")
+                if self._tab is not None:
+                    await self._tab.get("about:blank")
             except Exception as e:
-                logger.warning("TurnstileSolver: could not clear tab after solve: %s", e)
-                
-            return {"direct_url": direct_url, "cookies": cookies, "user_agent": user_agent}
+                logger.warning(
+                    "TurnstileSolver: could not clear tab after solve (%s)",
+                    type(e).__name__)
+
+            return {"direct_url": direct_url, "cookies": cookies,
+                    "user_agent": user_agent}
+
+    def run_provider_flow(self, link, flow, notify=None, expected_domains=()):
+        """Run one provider page flow under the shared browser lock/loop.
+
+        ``flow(session, link)`` is defined in the host provider module and
+        uses only the ``BrowserSession`` seam. Shared cleanup and the existing
+        disconnect-only solver retry wrap every flow attempt.
+        """
+        return self._submit(self._resolve_with_cleanup(
+            lambda: self._resolve_provider_flow_async(
+                link, flow, notify, tuple(expected_domains))))
 
     def get_direct_link(self, link, notify=None):
-        """notify(True) is called when the window is shown because the user
-        must complete the check, notify(False) once it's hidden again."""
-        return self._submit(self._resolve_with_cleanup(link, notify))
+        """Compatibility wrapper for older callers.
 
-    async def _resolve_with_cleanup(self, link, notify=None):
+        Routing comes from the frozen registry and the same provider flows;
+        this method contains no host list or page behavior of its own.
+        """
+        from host_providers import default_registry
+        from host_providers.types import WorkerContext
+        provider = default_registry().lookup(link)
+        context = WorkerContext(
+            should_cancel=lambda: bool(self._stop_requested),
+            browser=self,
+            notify_user=notify,
+        )
+        resolved = provider.resolve(link, context)
+        return {"direct_url": resolved.url,
+                "cookies": dict(resolved.cookies),
+                "user_agent": resolved.user_agent}
+
+    async def _resolve_with_cleanup(self, operation):
         last_error = None
         for attempt in range(1, self.RESOLVE_TRIES + 1):
             try:
-                return await self._resolve_direct_link_async(link, notify)
+                return await operation()
             except Exception as exc:
                 last_error = exc
                 # A browser that disconnected can leave the task stuck in the
@@ -872,19 +677,19 @@ class TurnstileSolver:
                         pass
                 self._revealed = False
                 # Any failed resolution tears the browser down so a broken
-                # instance is never reused — reuse was causing repeated browser
-                # re-spawns that never reached the download page.
+                # instance is never reused.
                 async with self._browser_lock:
                     await self._close_browser()
                 if (
-                    attempt >= self.RESOLVE_TRIES
+                    self._stop_requested
+                    or attempt >= self.RESOLVE_TRIES
                     or not _is_transient_browser_error(exc)
                 ):
                     raise
                 logger.warning(
                     "TurnstileSolver: browser disconnected while resolving "
                     "(%s); starting a fresh browser and retrying (%s/%s)",
-                    exc, attempt + 1, self.RESOLVE_TRIES,
+                    type(exc).__name__, attempt + 1, self.RESOLVE_TRIES,
                 )
                 await asyncio.sleep(1)
         raise last_error

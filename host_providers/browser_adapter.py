@@ -25,6 +25,9 @@ duck-typed :class:`~host_providers.types.BrowserService` injected through
 the context.
 """
 import re
+import urllib.parse
+from collections.abc import Mapping
+from typing import Callable, Optional, Protocol
 
 from .types import (BrowserUnavailable, ProviderError,
                     ProviderTimeout, ResolvedLink, TransferMode,
@@ -47,6 +50,58 @@ _NO_DIRECT_LINK_MESSAGE = (
     "The file host did not return a direct download link. "
     "The link may be expired or unavailable."
 )
+
+
+class UnexpectedNavigationOrigin(TransientProviderError):
+    """The browser landed on an origin the provider did not allow.
+
+    Kept as a typed provider error so an uncaught mismatch remains a safe
+    transient failure. BZZHR catches it explicitly to handle its uploader
+    partner redirect without teaching the solver any host names (decision 5:
+    the message and attribute contain only the origin, never a path/query).
+    """
+
+    def __init__(self, origin):
+        super().__init__("The page navigated to an unexpected origin.")
+        self.origin = origin or None
+
+
+class BrowserSession(Protocol):
+    """The page-flow seam reached through ``require_browser()``.
+
+    Browser lifecycle, locking, sync/async bridging, cleanup and cookie/path
+    handling live in the solver. Host modules only use these page primitives:
+    expected-origin navigation, evaluation, clicks, network-response URLs and
+    the shared reveal/hide window controls. The concrete implementation is
+    ``cf_turnstile._BrowserPageSession``.
+    """
+
+    token_timeout: float
+    max_attempts: int
+    user_solve_time: float
+    stop_requested: bool
+    revealed: bool
+
+    async def open(self, link: str) -> None: ...
+
+    async def navigate(self, link: str, *, referrer: Optional[str] = None,
+                       fresh_tab: bool = False) -> None: ...
+
+    async def evaluate(self, script: str, *, await_promise: bool = False,
+                       timeout: Optional[float] = None): ...
+
+    async def click(self, selector: str, *, timeout: float = 3) -> None: ...
+
+    async def listen_response_urls(self,
+                                   callback: Callable[[str], None]) -> None: ...
+
+    async def reveal(self) -> None: ...
+
+    async def hide(self) -> None: ...
+
+    async def user_agent(self) -> str: ...
+
+    async def cookies_for(self, destination_url: str) -> dict[str, str]: ...
 
 
 def translate_browser_exception(exc):
@@ -103,17 +158,115 @@ def solved_to_resolved_link(result, mode):
     )
 
 
-def resolve_with_browser(url, context, mode):
+def _cookie_attr(cookie, name, default=None):
+    if isinstance(cookie, Mapping):
+        return cookie.get(name, default)
+    return getattr(cookie, name, default)
+
+
+def _cookie_path_matches(request_path, cookie_path):
+    request_path = request_path or "/"
+    cookie_path = cookie_path or "/"
+    if cookie_path == "/":
+        return True
+    if request_path == cookie_path:
+        return True
+    if not request_path.startswith(cookie_path):
+        return False
+    return cookie_path.endswith("/") or request_path[len(cookie_path):len(cookie_path) + 1] == "/"
+
+
+def scope_cookies(raw_cookies, destination_url):
+    """Select cookies for *destination_url* before flattening the browser store.
+
+    The legacy service returned a flat name/value dict with no domain or path
+    metadata, which let a session cookie travel to any host. Selection happens
+    here while the browser's cookie objects still carry their domain, path and
+    secure attributes; only the selected cookies are flattened. Host-only
+    cookies (domain without a leading dot) do not match subdomains. For
+    duplicate names the most specific path wins, as a browser would send it.
+    """
+    try:
+        parsed = urllib.parse.urlparse(destination_url)
+        host = (parsed.hostname or "").rstrip(".").lower()
+        request_path = parsed.path or "/"
+        is_secure = parsed.scheme == "https"
+    except ValueError:
+        return {}
+    if parsed.scheme not in ("http", "https") or not host:
+        return {}
+    selected = {}
+    selected_path_len = {}
+    for cookie in raw_cookies or ():
+        name = _cookie_attr(cookie, "name")
+        value = _cookie_attr(cookie, "value")
+        if not isinstance(name, str) or not name or not isinstance(value, str):
+            continue
+        raw_domain = (_cookie_attr(cookie, "domain", "") or "").strip().lower().rstrip(".")
+        if not raw_domain:
+            continue
+        if raw_domain.startswith("."):
+            domain = raw_domain[1:]
+            host_matches = host == domain or host.endswith("." + domain)
+        else:
+            domain = raw_domain
+            host_matches = host == domain
+        if not host_matches:
+            continue
+        if _cookie_attr(cookie, "secure", False) and not is_secure:
+            continue
+        cookie_path = _cookie_attr(cookie, "path", "/") or "/"
+        if not _cookie_path_matches(request_path, cookie_path):
+            continue
+        path_len = len(cookie_path)
+        if name not in selected or path_len >= selected_path_len[name]:
+            selected[name] = value
+            selected_path_len[name] = path_len
+    return selected
+
+
+def same_origin(first_url, second_url):
+    """True when two HTTP(S) URLs share scheme, host and effective port.
+
+    Used by the session transports to decide whether a redirect is still the
+    intended destination before forwarding destination-scoped credentials.
+    """
+    def origin(url):
+        try:
+            parsed = urllib.parse.urlparse(url)
+            scheme = (parsed.scheme or "").lower()
+            host = (parsed.hostname or "").lower()
+            port = parsed.port
+        except ValueError:
+            return None
+        if scheme not in ("http", "https") or not host:
+            return None
+        if port is None:
+            port = 443 if scheme == "https" else 80
+        return scheme, host, port
+
+    first = origin(first_url)
+    second = origin(second_url)
+    return first is not None and first == second
+
+
+def resolve_with_browser(url, context, mode, *, flow=None, expected_domains=()):
     """Resolve one browser-host link end to end (decision B2 + 3).
 
-    Entry cancel check → require_browser → get_direct_link(notify) →
+    Entry cancel check → require_browser → page flow (or the legacy
+    get_direct_link(notify) for older/fake browser services) →
     translate any exception (cancellation wins) → convert the result →
     exit cancel check. ``mode`` is the provider's declared transfer_mode.
     """
     context.check_cancelled()
     browser = context.require_browser()
     try:
-        result = browser.get_direct_link(url, notify=context.notify_user)
+        if flow is not None and getattr(browser, "provider_flow_api", False) is True:
+            result = browser.run_provider_flow(
+                url, flow, notify=context.notify_user,
+                expected_domains=tuple(expected_domains))
+        else:
+            result = browser.get_direct_link(url, notify=context.notify_user)
     except Exception as exc:  # noqa: BLE001 — one translation point by design
         # Cancellation wins over the late error this solver call produced.
         context.check_cancelled()
