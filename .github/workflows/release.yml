@@ -301,6 +301,35 @@ jobs:
       - name: Zip distribution
         shell: pwsh
         run: Compress-Archive -Path 'dist\PlatinumSpoon' -DestinationPath "PlatinumSpoon-${{ needs.source.outputs.version }}-windows-x86_64.zip"
+      - name: Launch the extracted Windows ZIP and test bundled 7-Zip
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'portable smoke'
+          Expand-Archive -Path 'PlatinumSpoon-*-windows-x86_64.zip' -DestinationPath $target
+          $app = Join-Path $target 'PlatinumSpoon'
+          $env:PLATINUMSPOON_UPDATE_SUCCESS_MARKER = Join-Path $target 'ready.txt'
+          $process = Start-Process -FilePath "$app\PlatinumSpoon.exe" -WorkingDirectory $app -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(60)
+            while (!(Test-Path $env:PLATINUMSPOON_UPDATE_SUCCESS_MARKER)) {
+              if ($process.HasExited -or (Get-Date) -ge $deadline) {
+                throw 'The packaged app failed to initialize MainWindow.'
+              }
+              Start-Sleep -Seconds 1
+            }
+            Start-Sleep -Seconds 5
+            $process.Refresh()
+            if ($process.HasExited -or !$process.Responding) { throw 'The Windows UI stopped responding.' }
+            Write-Host "MainWindow initialized and responsive (PID $($process.Id))."
+          } finally {
+            if (!$process.HasExited) { $process.Kill($true); $process.WaitForExit() }
+          }
+          & "$app\_internal\7z.exe" a "$target\sample.7z" "$target\ready.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled 7-Zip failed to create an archive.' }
+          & "$app\_internal\7z.exe" x "$target\sample.7z" "-o$target\extract"
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash "$target\ready.txt").Hash -ne (Get-FileHash "$target\extract\ready.txt").Hash) {
+            throw 'Bundled 7-Zip round trip failed.'
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows

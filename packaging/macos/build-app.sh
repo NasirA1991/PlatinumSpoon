@@ -51,7 +51,7 @@ esac
 curl -fsSL --retry 2 \
     "https://github.com/ip7z/7zip/releases/download/26.06/$seven_archive" \
     -o "$work/$seven_archive"
-printf '%s  %s\n' "$seven_sha" "$work/$seven_archive" | sha256sum -c -
+printf '%s  %s\n' "$seven_sha" "$work/$seven_archive" | shasum -a 256 -c -
 tar -xJf "$work/$seven_archive" -C "$work" 7zz
 chmod +x "$work/7zz"
 
@@ -104,16 +104,16 @@ fi
 browser_dir="$app/Contents/MacOS/playwright-chromium"
 mkdir -p "$browser_dir"
 rm -rf "$browser_dir/$(basename "$chromium_app")"
-cp -R "$chromium_app" "$browser_dir/"
-find "$browser_dir" -path '*/locales/*' -name '*.pak' \
-    ! -name 'en-US.pak' ! -name 'en-GB.pak' -delete
+# Preserve the browser's nested signature and seal the final app after copying.
+ditto "$chromium_app" "$browser_dir/$(basename "$chromium_app")"
+codesign --force --sign - "$app"
 
 # Fail loudly instead of shipping an incomplete app.
-if ! find "$app" -type d -name 'curl_cffi-*.dist-info' | grep -q .; then
+if ! find "$app" -type d -name 'curl_cffi-*.dist-info' | grep . >/dev/null; then
     echo "build-app.sh: curl_cffi metadata missing from the app bundle" >&2
     exit 1
 fi
-if ! find "$app" -type f -name 7zz | grep -q .; then
+if ! find "$app" -type f -name 7zz | grep . >/dev/null; then
     echo "build-app.sh: bundled 7zz missing from the app bundle" >&2
     exit 1
 fi

@@ -52,7 +52,7 @@ Extra fixes and features:
 - Cross-platform release check that opens the release page on Linux/macOS
   while keeping self-install Windows-only (published upstream as
   [#57](https://github.com/billysams21/SilverSpoon/pull/57)).
-- macOS browser discovery plus a macOS app/DMG build script (the hosted workflow is paused — see below), Windows portable packaging, Linux AppImage / Flatpak / tarball, AUR `platinumspoon-bin` and `platinumspoon-git`.
+- macOS browser discovery plus a macOS app/DMG build script (independent manual workflow), Windows portable packaging, Linux AppImage / Flatpak / tarball, AUR `platinumspoon-bin` and `platinumspoon-git`.
 - Rebranding, settings/history migration, new icon, rewritten docs and
   screenshots.
 
