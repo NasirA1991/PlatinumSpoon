@@ -6,13 +6,14 @@ release packages. The local commands below are for testing packaging changes.
 ## Release assets
 
 `.github/workflows/release.yml` builds these on `v*` tags and on manual
-dispatch (a tag creates the GitHub release). Run the separate
-`macOS package` workflow on the desired ref to build for Apple Silicon
-(`macos-15`) or Intel (`macos-15-intel`). It verifies the DMG and launches
-the app from the ZIP before uploading both as a workflow artifact. For
-publication, check that the build tree matches the release tag, then attach
-the verified files and include their digests in `SHA256SUMS`. The macOS
-job has read-only repository access and runs independently of other packages.
+dispatch (a tag creates the GitHub release). After the main release
+is published, two read-only jobs call `macOS package` for Apple Silicon
+(`macos-15`) and Intel (`macos-15-intel`). Each verifies its DMG and launches
+the app from its ZIP. Once both pass, a separate job attaches the four
+files and updates `SHA256SUMS`. Mac runner delays do not block the other
+platforms. Use **Re-run failed jobs** on **Release** to retry a failed build
+or upload. Manually dispatching **macOS package** alone builds a test
+artifact without publishing it.
 
 | Asset | Description |
 |---|---|

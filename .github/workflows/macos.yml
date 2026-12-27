@@ -2,6 +2,11 @@ name: macOS package
 
 # Run independently so runner queues cannot hold up Windows or Linux.
 on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       runner:
@@ -59,6 +64,6 @@ jobs:
           cat "$PLATINUMSPOON_UPDATE_SUCCESS_MARKER"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: macos
+          name: macos-${{ inputs.runner }}
           path: dist/PlatinumSpoon-*-macOS-*
           if-no-files-found: error
