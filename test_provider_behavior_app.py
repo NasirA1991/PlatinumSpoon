@@ -483,6 +483,29 @@ def test_worker_session_transfer_completes_from_fake_resolution():
         fixture.stop()
 
 
+def test_worker_session_transfer_adopts_server_filename_for_code_links():
+    fixture = RecordingServer().start()
+    fixture.route("/files/", headers={
+        "Content-Disposition": 'attachment; filename="Server-Name.bin"'},
+        body=PAYLOAD)
+    win = window()
+    try:
+        win.turnstile_solver = ScriptedSolver({
+            "https://datanodes.to/xyz": {
+                "direct_url": fixture.url("/files/payload.bin?sig=synthetic-dn"),
+                "cookies": {"cf": "synthetic"}, "user_agent": "browserUA"}})
+        task = app.DownloadTask("https://datanodes.to/xyz", _home.name, "Host G")
+        win.download_worker(task)
+        assert task.status == "Completed", task.error_message
+        # A code-only link has no extension; the session transport must take
+        # the server's Content-Disposition name before reserving the file.
+        assert task.filename == "Server-Name.bin", task.filename
+        assert Path(task.filepath).read_bytes() == PAYLOAD
+        assert task._dl_cookies == {"cf": "synthetic"}
+    finally:
+        fixture.stop()
+
+
 # ---------------------------------------------------------------------------
 # cookie isolation with real curl_cffi across redirects, tasks, CLI
 # ---------------------------------------------------------------------------
@@ -662,7 +685,10 @@ def test_worker_rejects_invalid_redirect_target():
         # A non-HTTP redirect target must fail cleanly (never be followed),
         # with a safe stored message and no URL or path in any output.
         assert task.status == "Error", task.status
-        assert task.filepath is None or not Path(task.filepath).read_bytes()
+        # Resolution may fail at the HEAD probe before a destination is
+        # reserved, so the task path can simply not exist yet.
+        assert (task.filepath is None or not os.path.exists(task.filepath)
+                or not Path(task.filepath).read_bytes())
         text = out.getvalue() + err.getvalue()
         assert "psp-invalid-redirect-marker" not in text
         assert not Path("/psp-invalid-redirect-marker").exists()

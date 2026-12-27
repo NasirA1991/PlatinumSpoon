@@ -50,9 +50,16 @@ BROWSER_HOST_LINKS = (
     "https://datanodes.to/x",
     "https://cdn.datanodes.to/x",
     "https://bzzhr.to/hj",
+    "https://gofile.io/d/abc123",
+    "https://www.gofile.io/d/abc123",
+    "https://filesyard.com/f/abc123",
+    "https://fileditchfiles.st/alpha1/id/file.rar",
+    "https://itsfileditchfiles.st/alpha1/id/file.rar",
 )
 NON_BROWSER_LINKS = (
     "https://filekeeper.net/c/n.rar",       # FORM: desktop-only
+    "https://disk.yandex.ru/d/abc123",      # DIRECT: desktop-only
+    "https://yadi.sk/d/abc123",             # DIRECT: desktop-only
     "https://example.com/file.zip",         # direct
     "https://evil.com/?u=https://bzzhr.to/x",
 )
@@ -77,6 +84,16 @@ def test_registry_matches_exact_hosts_case_www_port_and_subdomains():
         ("https://bzzhr.to/hjcobfz259jz", "bzzhr"),
         ("https://www.filekeeper.net:443/x", "filekeeper"),
         ("https://filekeeper.net/16moao3mygr6/Game.part01.rar", "filekeeper"),
+        ("https://gofile.io/d/MRR79o9U", "gofile"),
+        ("https://www.gofile.io/d/MRR79o9U", "gofile"),
+        ("https://filesyard.com/f/AhfpQpD4JU", "filesyard"),
+        ("https://www.filesyard.com/f/AhfpQpD4JU", "filesyard"),
+        ("https://fileditchfiles.st/alpha1/id/file.rar", "fileditch"),
+        ("https://itsfileditchfiles.st/alpha1/id/file.rar", "fileditch"),
+        ("https://fileditchvids.st/alpha1/id/file.mp4", "fileditch"),
+        ("https://disk.yandex.ru/d/6R96U742tazOZg", "yandex"),
+        ("https://disk.yandex.com/d/6R96U742tazOZg", "yandex"),
+        ("https://yadi.sk/d/6R96U742tazOZg", "yandex"),
     ):
         provider = registry.lookup(link)
         assert provider.name == name, (link, provider.name)
@@ -240,7 +257,8 @@ def test_default_registry_is_frozen_singleton():
     else:
         raise AssertionError("frozen registry accepted a registration")
     assert [p.name for p in registry.providers] == [
-        "fuckingfast", "datanodes", "bzzhr", "filekeeper"]
+        "fuckingfast", "datanodes", "bzzhr", "filekeeper",
+        "gofile", "fileditch", "filesyard", "yandex"]
 
 
 # --------------------------------------------------------------------------
@@ -254,6 +272,10 @@ def test_b1_providers_declare_both_kinds():
         "bzzhr": (ResolutionKind.BROWSER, TransferMode.DIRECT),
         "datanodes": (ResolutionKind.BROWSER, TransferMode.SESSION),
         "fuckingfast": (ResolutionKind.BROWSER, TransferMode.SESSION),
+        "gofile": (ResolutionKind.BROWSER, TransferMode.SESSION),
+        "fileditch": (ResolutionKind.BROWSER, TransferMode.DIRECT),
+        "filesyard": (ResolutionKind.BROWSER, TransferMode.DIRECT),
+        "yandex": (ResolutionKind.DIRECT, TransferMode.DIRECT),
     }
     registry = default_registry()
     for provider in registry.providers:
@@ -274,8 +296,14 @@ def test_b1_cli_eligibility_follows_resolution_kind():
 
 
 def test_b1_facade_views_derive_from_registry_metadata():
-    assert legacy.RESOLVER_HOSTS == ("fuckingfast.co", "datanodes.to", "bzzhr.to")
-    assert legacy.DIRECT_AFTER_SOLVE_HOSTS == ("bzzhr.to",)
+    assert legacy.RESOLVER_HOSTS == (
+        "fuckingfast.co", "datanodes.to", "bzzhr.to", "gofile.io",
+        "fileditchfiles.st", "itsfileditchfiles.st", "fileditchfiles.me",
+        "fileditchvids.st", "fileditchvids.me", "filesyard.com")
+    assert legacy.DIRECT_AFTER_SOLVE_HOSTS == (
+        "bzzhr.to", "fileditchfiles.st", "itsfileditchfiles.st",
+        "fileditchfiles.me", "fileditchvids.st", "fileditchvids.me",
+        "filesyard.com")
     assert legacy.FORM_HOSTS == ("filekeeper.net",)
     registry = default_registry()
     derived_resolver = tuple(

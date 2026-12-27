@@ -176,6 +176,14 @@ def test_source_labels_and_queue_column():
     assert providers.source_label(
         "https://filekeeper.net/abc/file.rar") == "FileKeeper"
     assert providers.source_label(
+        "https://gofile.io/d/MRR79o9U") == "Gofile"
+    assert providers.source_label(
+        "https://fileditchfiles.st/a/b/file.rar") == "FileDitch"
+    assert providers.source_label(
+        "https://filesyard.com/f/AhfpQpD4JU") == "FilesYard"
+    assert providers.source_label(
+        "https://disk.yandex.ru/d/6R96U742tazOZg") == "Yandex Disk"
+    assert providers.source_label(
         "https://example.org/file.zip") == "Direct"
     assert providers.source_label("not a url") == "Unknown"
 

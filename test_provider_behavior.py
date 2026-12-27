@@ -441,7 +441,7 @@ def test_cli_mixed_input_counts_failures_without_url_dumps():
 def test_bzzhr_cli_eligible_but_desktop_direct_mode():
     solved = {"direct_url": "https://files.example/f?sig=s", "cookies": {"cf": "1"},
               "user_agent": "browserUA"}
-    # CLI: all three browser hosts are eligible regardless of desktop mode.
+    # CLI: all browser-resolved hosts are eligible regardless of desktop mode.
     completed, failed = cli_run(list(BROWSER_HOSTS.values()),
                                 StrictFakeBrowser([solved] * 3))
     assert not failed and len(completed) == 3

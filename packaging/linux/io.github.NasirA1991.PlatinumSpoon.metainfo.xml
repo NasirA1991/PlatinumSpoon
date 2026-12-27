@@ -14,9 +14,10 @@
       It is a community-maintained fork of SilverSpoon by billysams21.
     </p>
     <p>
-      It supports FuckingFast, DataNodes, BZZHR and FileKeeper links, handles
-      Cloudflare/Turnstile challenges, and provides multi-connection resumable downloads,
-      queues, scheduling, DLC/link-file import and automatic archive extraction.
+      It supports FuckingFast, DataNodes, BZZHR, FileKeeper, Gofile, FileDitch,
+      FilesYard and Yandex Disk links, handles Cloudflare/Turnstile challenges, and
+      provides multi-connection resumable downloads, queues, scheduling, DLC/link-file
+      import and automatic archive extraction.
     </p>
   </description>
   <launchable type="desktop-id">io.github.NasirA1991.PlatinumSpoon.desktop</launchable>

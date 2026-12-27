@@ -30,9 +30,10 @@ from user_stats import atomic_write_json
 def cli_provider(line, registry=None):
     """The provider eligible for a CLI input line.
 
-    The CLI keeps exactly its three browser-resolved hosts (including BZZHR,
-    whose desktop transfer is DIRECT). Any other valid HTTP(S), non-HTTP(S)
-    or malformed input is rejected before a browser is launched.
+    The CLI keeps only browser-resolved hosts (the registry defines the
+    list, including BZZHR, whose desktop transfer is DIRECT). Any other
+    valid HTTP(S), non-HTTP(S) or malformed input is rejected before a
+    browser is launched.
     """
     provider = (registry or default_registry()).lookup(line)
     if provider.resolution_kind is not ResolutionKind.BROWSER:

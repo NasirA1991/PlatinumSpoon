@@ -14,11 +14,12 @@ migration stage switches them:
 The host tuples are no longer independent lists: they are derived from the
 frozen default registry's provider metadata (resolution_kind /
 transfer_mode), so there is exactly one host list in the codebase. The
-derived values keep their historical contents:
+derived values cover every registered host in registration order:
 
-    RESOLVER_HOSTS           = ("fuckingfast.co", "datanodes.to", "bzzhr.to")
+    RESOLVER_HOSTS           = FuckingFast, DataNodes, BZZHR, Gofile,
+                               FileDitch and FilesYard domains
     FORM_HOSTS               = ("filekeeper.net",)
-    DIRECT_AFTER_SOLVE_HOSTS = ("bzzhr.to",)
+    DIRECT_AFTER_SOLVE_HOSTS = BZZHR, FileDitch and FilesYard domains
 
 Kept Qt-free (stdlib only): importing this module pulls in neither Qt, the
 browser solver, nor curl, and starts nothing.
@@ -38,6 +39,10 @@ _SOURCE_LABELS = {
     "filekeeper": "FileKeeper",
     "bzzhr": "BZZHR",
     "direct": "Direct",
+    "gofile": "Gofile",
+    "fileditch": "FileDitch",
+    "filesyard": "FilesYard",
+    "yandex": "Yandex Disk",
 }
 
 

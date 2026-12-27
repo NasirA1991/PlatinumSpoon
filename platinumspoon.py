@@ -4993,7 +4993,7 @@ class MainWindow(QMainWindow):
             stream=stream, timeout=timeout)
 
     def _download_session_file(self, task, dl_url):
-        """Session-aware curl transport for DataNodes/FuckingFast links."""
+        """Session-aware curl transport for browser-host links."""
         task.status = "Downloading"
         task.error_message = ""
 
@@ -5017,13 +5017,8 @@ class MainWindow(QMainWindow):
                     self.trigger_history_save()
                     return
 
-            self._reserve(task)
             if self._stopped(task):
                 return
-            initial_size = 0
-            if os.path.exists(task.filepath):
-                initial_size = os.path.getsize(task.filepath)
-
             headers = {}
             if getattr(task, '_dl_user_agent', None):
                 headers['User-Agent'] = task._dl_user_agent
@@ -5041,6 +5036,18 @@ class MainWindow(QMainWindow):
                             head_req.headers.get('content-length', 0))
                     except (TypeError, ValueError):
                         total_size = 0
+                    # Code-only links (Gofile uses /d/<code>) have no file
+                    # extension yet. Take the server's file name before the
+                    # destination is reserved, just like the direct downloader.
+                    if (not os.path.splitext(task.filename)[1]
+                            and not task.output_id):
+                        server_name = filename_from_content_disposition(
+                            head_req.headers.get("content-disposition"))
+                        if server_name and server_name != task.filename:
+                            task.filename = server_name
+                            task.filepath = os.path.normpath(
+                                os.path.join(task.save_dir, server_name))
+                            self.trigger_history_save()
             finally:
                 close = getattr(head_req, "close", None)
                 if callable(close):
@@ -5048,6 +5055,14 @@ class MainWindow(QMainWindow):
                         close()
                     except Exception:
                         pass
+            if self._stopped(task):
+                return
+            self._reserve(task)
+            if self._stopped(task):
+                return
+            initial_size = 0
+            if os.path.exists(task.filepath):
+                initial_size = os.path.getsize(task.filepath)
             task.total_bytes = total_size
 
             if initial_size > 0 and initial_size == total_size:

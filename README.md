@@ -8,8 +8,9 @@ PlatinumSpoon is a desktop download manager for Windows, macOS and Linux. Paste 
 
 ## What PlatinumSpoon adds
 
-PlatinumSpoon builds on [SilverSpoon v1.6.0](https://github.com/billysams21/SilverSpoon/releases/tag/v1.6.0). Both support the same [file hosts](#supported-hosts), parallel downloads, scheduling and automatic extraction. Here’s what’s new in the fork.
+PlatinumSpoon builds on [SilverSpoon v1.6.0](https://github.com/billysams21/SilverSpoon/releases/tag/v1.6.0). It keeps parallel downloads, scheduling and automatic extraction, and adds the file hosts and features below. Here’s what’s new in the fork.
 
+- **More supported hosts.** Download from [FuckingFast, DataNodes, BZZHR, FileKeeper, Gofile, FileDitch, FilesYard and Yandex Disk](#supported-hosts), plus direct HTTP(S) links.
 - **Native Mac builds.** Choose the [Apple Silicon or Intel download](#install) for your Mac.
 - **Ready-to-run Linux packages.** Choose an [AppImage, Flatpak, portable archive or AUR package](docs/usage.md#linux-installation-options).
 - **More ways to add links.** [Scan a web page](docs/usage.md#add-links) for downloads or drop a DLC container or HTML file onto the queue.
@@ -62,9 +63,19 @@ If you downloaded the source archive, extract it and open the **PlatinumSpoon-1.
 
 ## Supported hosts
 
-- **FuckingFast** (`fuckingfast.co`), **DataNodes** (`datanodes.to`) and **BZZHR** (`bzzhr.to`) use a browser for verification. You may need to complete a CAPTCHA.
-- **FileKeeper** (`filekeeper.net`) uses a countdown before the download starts.
-- **Direct HTTP and HTTPS links** work when the URL returns the file itself. For a page containing several links, try **Scan Web Page**.
+| File host | Domains | Browser needed? | What to expect |
+| --- | --- | --- | --- |
+| **FuckingFast** | `fuckingfast.co` | Yes; CAPTCHA if shown | Follows the download button and uses the page session for the transfer. |
+| **DataNodes** | `datanodes.to` | Yes; Turnstile if shown | Walks the ready page and download steps, then fetches the direct link. |
+| **BZZHR** | `bzzhr.to` | Yes; Cloudflare check | Passes the browser check, then downloads without browser cookies. |
+| **FileKeeper** | `filekeeper.net` | No | Waits out the countdown and submits the download form. CAPTCHA and password-protected files are not supported. |
+| **Gofile** | `gofile.io` | Yes; automatic page signing | Resolves file links and folders that contain a single file. Multi-file folders are not expanded automatically yet. |
+| **FileDitch** | `fileditchfiles.st`, `itsfileditchfiles.st`, `fileditchfiles.me`, `fileditchvids.st`, `fileditchvids.me` | Yes; automatic browser check | Follows the page's short-lived signed download link. |
+| **FilesYard** | `filesyard.com` | Yes; Turnstile if shown | Waits out the page timer, then requests the signed download URL. |
+| **Yandex Disk** | `disk.yandex.ru`, `disk.yandex.com`, `yadi.sk` | No | Uses Yandex's public API; a shared folder downloads as a ZIP archive. |
+| **Direct HTTP(S)** | Any other host that returns the file itself | No | Uses the built-in direct downloader with resume and parallel connections when the server supports them. |
+
+The **Source** column in the queue shows which file host each link belongs to; batch folders show the shared source or **Multiple**. Browser checks run in the background, and the window comes forward only when a CAPTCHA needs a click. For a web page containing several download links, try **Scan Web Page**.
 
 ## Help and updates
 
