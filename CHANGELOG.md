@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.8.0] - 2026-12-27
+
+### More reliable link handling
+
+- The desktop app, web page scanner and command line now identify file hosts by domain. A host name in a filename, query or fragment can no longer send a download to the wrong resolver.
+- The scanner skips malformed links. The command line reports unsupported lines without opening a browser and continues processing supported links.
+- Pausing a download or reaching the scheduled cutoff stops late resolution results from restarting a transfer. Browser verification timeouts leave the retry counter unchanged.
+
+### Privacy and compatibility
+
+- Browser downloads send cookies only to matching destinations. Redirects to a different origin drop the supplied cookies, and separate downloads no longer inherit response cookies.
+- Download errors and diagnostics hide sensitive links and session details.
+- The same four file hosts and direct HTTP(S) downloads remain supported. Existing settings, queue history and partial downloads keep their formats.
+- Source users should update their dependencies with `python -m pip install -r requirements.txt`. Cookie isolation requires `curl_cffi` 0.11.2 or newer.
+
+### For contributors
+
+- The [provider guide](docs/v1.8/PROVIDER_GUIDE.md) walks through adding a host and testing it offline without changing the desktop interface or download engine.
+
 ## [v1.7.2] - 2026-12-26
 
 ### Reliability and recovery
