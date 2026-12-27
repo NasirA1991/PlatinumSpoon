@@ -14,7 +14,8 @@ import urllib.parse
 import nodriver
 import nodriver.cdp as cdp
 
-from host_providers.browser_adapter import (UnexpectedNavigationOrigin,
+from host_providers.browser_adapter import (ProviderFlowBrowser,
+                                            UnexpectedNavigationOrigin,
                                             scope_cookies)
 
 logger = logging.getLogger(__name__)
@@ -299,12 +300,9 @@ def find_browsers():
     return found
 
 
-class TurnstileSolver:
+class TurnstileSolver(ProviderFlowBrowser):
     MAX_ATTEMPTS = 2
     RESOLVE_TRIES = 2
-    # Advertises the provider page-flow seam to the adapter. Older/fake
-    # browser services without this marker keep the get_direct_link path.
-    provider_flow_api = True
     # Extra time the user gets once the window is shown for a check that
     # didn't pass on its own (an interactive "Verify you are human").
     USER_SOLVE_TIME = 90

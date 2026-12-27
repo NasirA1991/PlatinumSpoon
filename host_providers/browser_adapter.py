@@ -31,7 +31,7 @@ from typing import Callable, Optional, Protocol
 
 from .types import (BrowserUnavailable, ProviderError,
                     ProviderTimeout, ResolvedLink, TransferMode,
-                    TransientProviderError)
+                    TransientProviderError, UnsupportedLink, _parse_validated)
 
 # Messages at cf_turnstile.py lines 489, 565, 710 and 784 (lower-cased for
 # matching). Kept in one tuple so migration extends this module, never adds
@@ -64,6 +64,106 @@ class UnexpectedNavigationOrigin(TransientProviderError):
     def __init__(self, origin):
         super().__init__("The page navigated to an unexpected origin.")
         self.origin = origin or None
+
+
+class ProviderFlowBrowser:
+    """Nominal opt-in for browser services that expose provider page flows.
+
+    ``BrowserService`` stays the minimal ``get_direct_link`` contract for
+    injected/fake services. Only real runners that deliberately inherit this
+    base class are asked for ``run_provider_flow``; arbitrary objects are
+    never probed with ``getattr`` (which can trigger foreign attribute access
+    on strict test doubles).
+    """
+
+    __slots__ = ()
+
+
+class RedirectError(Exception):
+    """A redirect response could not be followed safely.
+
+    ``str()`` is a fixed user-presentable message and never contains the
+    request URL, Location header, or credentials.
+    """
+
+
+_REDIRECT_STATUSES = (301, 302, 303, 307, 308)
+
+
+def _response_header(response, name):
+    headers = getattr(response, "headers", {}) or {}
+    try:
+        value = headers.get(name)
+        if value is None:
+            value = headers.get(name.title())
+    except Exception:
+        return None
+    return value
+
+
+def _close_response(response):
+    close = getattr(response, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:
+            pass
+
+
+def request_with_safe_redirects(session, method, url, *, headers, cookies,
+                                stream=False, timeout=None, max_redirects=10):
+    """One shared redirect/cookie policy for desktop and CLI session transfers.
+
+    Response cookies are discarded on every hop (``discard_cookies=True``) so
+    a long-lived shared session never accumulates another origin's or task's
+    cookies and no shared cookie jar has to be cleared concurrently.
+    Destination cookies are supplied per hop only for the resolved URL's
+    origin. Each joined redirect target is validated as HTTP(S) before it is
+    requested. Missing Location headers and redirect loops fail explicitly;
+    a closed redirect response is never returned to the caller.
+    """
+    method = str(method).upper()
+    if method not in ("GET", "HEAD"):
+        raise ValueError("request_with_safe_redirects supports GET and HEAD.")
+    try:
+        _parse_validated(url)
+    except UnsupportedLink:
+        raise RedirectError(
+            "The download URL is not a valid HTTP(S) address.") from None
+    current = url
+    for redirects in range(max_redirects + 1):
+        hop_cookies = dict(cookies or {}) if same_origin(url, current) else {}
+        kwargs = {
+            "headers": headers,
+            "cookies": hop_cookies,
+            "allow_redirects": False,
+            "discard_cookies": True,
+        }
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+        if method == "HEAD":
+            response = session.head(current, **kwargs)
+        else:
+            response = session.get(current, stream=stream, **kwargs)
+        if getattr(response, "status_code", None) not in _REDIRECT_STATUSES:
+            return response
+        location = _response_header(response, "location")
+        if not location or not str(location).strip():
+            _close_response(response)
+            raise RedirectError(
+                "The server returned a redirect without a Location header.")
+        try:
+            next_url = urllib.parse.urljoin(current, str(location).strip())
+            _parse_validated(next_url)
+        except (UnsupportedLink, ValueError):
+            _close_response(response)
+            raise RedirectError(
+                "The server redirected to an unsupported URL.") from None
+        _close_response(response)
+        if redirects >= max_redirects:
+            raise RedirectError("Too many redirects while downloading.")
+        current = next_url
+    raise RedirectError("Too many redirects while downloading.")
 
 
 class BrowserSession(Protocol):
@@ -261,7 +361,7 @@ def resolve_with_browser(url, context, mode, *, flow=None, expected_domains=()):
     context.check_cancelled()
     browser = context.require_browser()
     try:
-        if flow is not None and getattr(browser, "provider_flow_api", False) is True:
+        if flow is not None and isinstance(browser, ProviderFlowBrowser):
             result = browser.run_provider_flow(
                 url, flow, notify=context.notify_user,
                 expected_domains=tuple(expected_domains))

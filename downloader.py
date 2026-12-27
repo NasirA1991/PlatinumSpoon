@@ -9,7 +9,6 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
-import urllib.parse
 
 from curl_cffi import requests as curl_requests
 from cf_turnstile import TurnstileSolver
@@ -17,10 +16,14 @@ from host_providers import (
     ProviderError, ResolutionKind, UnsupportedLink, WorkerContext,
     default_registry, ensure_declared_mode,
 )
-from host_providers.browser_adapter import same_origin
+from host_providers.browser_adapter import (
+    RedirectError, request_with_safe_redirects,
+)
 from providers import filename_from_link
 from segmented import content_range_total
-from transfer import check_size, reserve_destination, response_plan
+from transfer import (
+    check_size, redact_sensitive_text, reserve_destination, response_plan,
+)
 from user_stats import atomic_write_json
 
 
@@ -49,36 +52,17 @@ class DownloadManager:
         self.chunk_size = chunk_size
         self.registry = default_registry()
         self.solver = TurnstileSolver()
-        self.dl_session = curl_requests.Session(impersonate="chrome")
+        self.dl_session = curl_requests.Session(
+            impersonate="chrome", discard_cookies=True)
         self.lock = threading.Lock()
         with open(links_file, encoding="utf-8-sig") as f:
             self.links = list(dict.fromkeys(line.strip() for line in f if line.strip()))
 
     def _get_following_safe_redirects(self, url, *, headers, cookies):
-        """Manual redirect loop: cross-origin hops never receive cookies."""
-        current = url
-        response = None
-        for _ in range(10):
-            hop_cookies = cookies if same_origin(url, current) else {}
-            response = self.dl_session.get(
-                current, stream=True, headers=headers, cookies=hop_cookies,
-                timeout=60, allow_redirects=False)
-            if response.status_code in (301, 302, 303, 307, 308):
-                response_headers = getattr(response, "headers", {}) or {}
-                location = (response_headers.get("location")
-                            or response_headers.get("Location"))
-                if not location:
-                    return response
-                close = getattr(response, "close", None)
-                if callable(close):
-                    try:
-                        close()
-                    except Exception:
-                        pass
-                current = urllib.parse.urljoin(current, location)
-                continue
-            return response
-        return response
+        """Compatibility wrapper over the shared redirect/cookie policy."""
+        return request_with_safe_redirects(
+            self.dl_session, "GET", url, headers=headers, cookies=cookies,
+            stream=True, timeout=60)
 
     def download_file(self, link):
         provider = self.registry.lookup(link)
@@ -153,11 +137,19 @@ class DownloadManager:
                     try:
                         if future.result():
                             completed += 1
-                    except ProviderError as exc:
+                    except (ProviderError, RedirectError) as exc:
                         print(f"Failed: {exc}", file=sys.stderr)
                     except Exception as exc:
                         name = filename_from_link(futures[future])
-                        print(f"Failed {name}: {exc}", file=sys.stderr)
+                        detail = "Download failed."
+                        if isinstance(exc, OSError):
+                            raw = str(exc).strip()
+                            safe = redact_sensitive_text(raw)
+                            if safe and safe == raw:
+                                detail = safe
+                        if len(detail) > 160:
+                            detail = detail[:160].rstrip() + "..."
+                        print(f"Failed {name}: {detail}", file=sys.stderr)
         finally:
             self.solver.stop()
             self.dl_session.close()

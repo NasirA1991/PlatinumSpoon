@@ -606,12 +606,15 @@ from host_providers import (
     TransferMode, TransientProviderError, UnsupportedLink, WorkerContext,
     default_registry, ensure_declared_mode,
 )
-from host_providers.browser_adapter import same_origin
+from host_providers.browser_adapter import request_with_safe_redirects
 import dlc as dlc_mod
 import linkfiles
 import user_stats
 from extraction import list_archive, is_extracted, run_with_progress, ExtractionCancelled
-from transfer import reserve_destination, diagnostic_text, response_plan, check_size
+from transfer import (
+    reserve_destination, diagnostic_text, redact_sensitive_text,
+    response_plan, check_size,
+)
 from segmented import (
     BandwidthLimiter,
     SegmentedDownload, probe as probe_ranges, state_path as segment_state_path,
@@ -854,6 +857,7 @@ def format_error_message(error, max_length=160):
         return error_type
 
     text = re.sub(r"\s+", " ", text)
+    text = redact_sensitive_text(text)
     if len(text) > max_length:
         text = text[:max_length].rstrip() + "..."
     return f"{error_type}: {text}"
@@ -889,8 +893,11 @@ class WebpageLinkScraperThread(QThread):
     def run(self):
         scraper = None
         try:
-            scraper = curl_requests.Session(impersonate="chrome")
-            res = scraper.get(self.target_url, timeout=20)
+            scraper = curl_requests.Session(
+                impersonate="chrome", discard_cookies=True)
+            res = request_with_safe_redirects(
+                scraper, "GET", self.target_url, headers={}, cookies={},
+                timeout=20)
             if res.status_code != 200:
                 self.scrape_failed.emit(f"Server returned HTTP {res.status_code}")
                 return
@@ -908,7 +915,7 @@ class WebpageLinkScraperThread(QThread):
                 supported.append(link)
             self.links_found.emit(supported)
         except Exception as e:
-            self.scrape_failed.emit(str(e))
+            self.scrape_failed.emit(redact_sensitive_text(str(e)))
         finally:
             if scraper is not None:
                 try:
@@ -1657,7 +1664,8 @@ class MainWindow(QMainWindow):
         captcha_timeout = self.settings.get("captcha_timeout", 10)
         self.turnstile_solver = TurnstileSolver(
             timeout=captcha_timeout, show_window=self.settings.get("show_solver_browser", False))
-        self.dl_session = curl_requests.Session(impersonate="chrome")
+        self.dl_session = curl_requests.Session(
+            impersonate="chrome", discard_cookies=True)
         self.registry = default_registry()
         self.is_all_selected = False
         self.extracted_folders = set()
@@ -4391,7 +4399,8 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             task.status = "Error"
             task.error_message = format_error_message(exc)
-            logging.exception("Transfer failed for task %s", task.uid)
+            logging.error("Transfer failed for task %s (%s)",
+                          task.uid, type(exc).__name__)
 
     def _stopped(self, task):
         targets = self.offpeak_session_uids
@@ -4948,46 +4957,10 @@ class MainWindow(QMainWindow):
 
     def _session_request(self, method, url, *, headers, cookies,
                          stream=False, timeout=None):
-        """Follow redirects manually, scoping cookies to the intended origin.
-
-        A destination-scoped cookie set must not be forwarded by curl_cffi's
-        automatic redirect handling to another host/port. Each hop sends the
-        cookies only when it shares scheme, host and port with the resolved
-        direct URL; cross-origin hops get no browser credentials.
-        """
-        current = url
-        response = None
-        for _ in range(10):
-            hop_cookies = cookies if same_origin(url, current) else {}
-            kwargs = {
-                "headers": headers,
-                "cookies": hop_cookies,
-                "allow_redirects": False,
-            }
-            if timeout is not None:
-                kwargs["timeout"] = timeout
-            if method == "HEAD":
-                response = self.dl_session.head(current, **kwargs)
-            else:
-                response = self.dl_session.get(
-                    current, stream=stream, **kwargs)
-            status = getattr(response, "status_code", None)
-            if status in (301, 302, 303, 307, 308):
-                response_headers = getattr(response, "headers", {}) or {}
-                location = (response_headers.get("location")
-                            or response_headers.get("Location"))
-                if not location:
-                    return response
-                close = getattr(response, "close", None)
-                if callable(close):
-                    try:
-                        close()
-                    except Exception:
-                        pass
-                current = urllib.parse.urljoin(current, location)
-                continue
-            return response
-        return response
+        """Compatibility wrapper over the shared redirect/cookie policy."""
+        return request_with_safe_redirects(
+            self.dl_session, method, url, headers=headers, cookies=cookies,
+            stream=stream, timeout=timeout)
 
     def _download_session_file(self, task, dl_url):
         """Session-aware curl transport for DataNodes/FuckingFast links."""
