@@ -1,10 +1,9 @@
 # Archive verification engine
 
-**Status — v1.8 feature, implemented on `feature/archive-verification`.**
-Qt-free, standard-library-only, read-only module `archive_verification.py`
-with standalone tests (`test_archive_verification.py`,
-`test_archive_verification_7z.py`). The GUI (owned by GLM) is the intended
-next consumer; this file is the integration contract.
+The queue and the optional automatic extraction check use the read-only
+`archive_verification.py` module. See [Check archives](usage.md#check-archives)
+for the controls and [test_archive_preflight.py](../test_archive_preflight.py)
+for integration tests.
 
 ## What it does
 

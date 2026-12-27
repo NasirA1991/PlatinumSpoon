@@ -71,6 +71,8 @@ from PyQt6.QtCore import (
     QLockFile, QByteArray, QThread,
 )
 from archive_checks_ui import check_selection
+from archive_verification import (Outcome, QueuedFile, VolumeInput, analyze_filenames,
+                                  verify_archive_files)
 from theme_styles import (
     DARK_THEME_QSS, LIGHT_THEME_QSS,
     NAVY_THEME_QSS, COFFEE_THEME_QSS, PLUM_THEME_QSS,
@@ -426,7 +428,7 @@ class ModernTaskDelegate(QStyledItemDelegate):
             if status_text:
                 is_error = "Error" in status_text or status_text == "Contains Errors" or status_text == "CAPTCHA Timeout"
                 is_done = status_text in ("Completed", "Extracted")
-                is_active = status_text in ("Downloading", "Active", "Extracting...", "Solving CAPTCHA...", "Waiting for you to solve CAPTCHA", "Starting...")
+                is_active = status_text in ("Downloading", "Active", "Verifying...", "Extracting...", "Solving CAPTCHA...", "Waiting for you to solve CAPTCHA", "Starting...")
                 is_paused = status_text in ("Paused", "Pausing...", "Cancelled", "Extract Cancelled")
 
                 # Detect if the app is currently running in dark or light mode based on window palette
@@ -652,6 +654,7 @@ def load_settings():
         "max_workers": 3,
         "max_connections": 4,
         "extract_after_download": False,
+        "verify_before_extract": False,
         "auto_retry_errors": False,
         "captcha_timeout": 10,
         "show_solver_browser": False,
@@ -1242,6 +1245,13 @@ class SettingsDialog(QDialog):
         downloads_layout.addRow(
             "Extract after download by default:", self.extract_checkbox)
 
+        self.verify_checkbox = QCheckBox()
+        self.verify_checkbox.setChecked(self.current_settings.get("verify_before_extract", False))
+        self.verify_checkbox.setToolTip(
+            "Run a read-only 7-Zip test before Auto-Extract. This reads the archives "
+            "twice and stops extraction if a test fails. Extract Now stays manual.")
+        downloads_layout.addRow("Verify archives before Auto-Extract:", self.verify_checkbox)
+
         self.auto_retry_checkbox = QCheckBox()
         self.auto_retry_checkbox.setChecked(
             self.current_settings.get("auto_retry_errors", False))
@@ -1286,6 +1296,7 @@ class SettingsDialog(QDialog):
             self.captcha_spinbox.setValue(10)
             self.show_solver_checkbox.setChecked(False)
             self.extract_checkbox.setChecked(False)
+            self.verify_checkbox.setChecked(False)
             self.auto_retry_checkbox.setChecked(False)
             self.skip_delete_checkbox.setChecked(False)
             self.start_with_windows_checkbox.setChecked(False)
@@ -1306,6 +1317,7 @@ class SettingsDialog(QDialog):
             "captcha_timeout": self.captcha_spinbox.value(),
             "show_solver_browser": self.show_solver_checkbox.isChecked(),
             "extract_after_download": self.extract_checkbox.isChecked(),
+            "verify_before_extract": self.verify_checkbox.isChecked(),
             "auto_retry_errors": self.auto_retry_checkbox.isChecked(),
             "skip_delete_confirmation": self.skip_delete_checkbox.isChecked(),
             "start_with_windows": (
@@ -1513,6 +1525,15 @@ class FolderSelectionDialog(QDialog):
         hint = QLabel("Selected files save together in one folder. Include every part of a split archive.")
         hint.setWordWrap(True)
         layout.addWidget(hint)
+        self.part_warning = QLabel()
+        self.part_warning.setWordWrap(True)
+        self.part_warning.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.part_warning)
+        self.part_sets = []
+        for group in analyze_filenames(QueuedFile(path, name) for _, name, _, path in rows).sets:
+            if group.numbers_present:
+                parts = {(group.folder, volume.filename) for volume in group.volumes}
+                self.part_sets.append((parts, group.missing_filenames))
         if skipped:
             layout.addWidget(QLabel(f"Skipped {skipped} unavailable file(s) or folder(s)."))
         self.files = QTreeWidget()
@@ -1575,6 +1596,18 @@ class FolderSelectionDialog(QDialog):
         amount = self._size(total) if all(r[2] is not None for r in selected) else "Size unknown"
         self.summary.setText(f"{len(selected)} of {len(self.rows)} selected · {amount}")
         self.add.setEnabled(bool(selected and self.folder.text().strip()))
+        chosen = {(path, name) for _, name, _, path in selected}
+        warning = ""
+        for parts, gaps in self.part_sets:
+            if parts.isdisjoint(chosen):
+                continue
+            omitted = parts - chosen
+            if omitted or gaps:
+                sample = min(omitted)[1] if omitted else gaps[0]
+                warning = f"Part missing from this selection ({sample}). Auto-Extract may fail."
+                break
+        self.part_warning.setText(warning)
+        self.part_warning.setVisible(bool(warning))
 
 
 class DownloadTask:
@@ -1637,6 +1670,7 @@ class DownloadTask:
         # Extraction progress (0-100) while status is "Extracting...", or None
         # when the extractor doesn't report one. Not persisted.
         self.extract_progress = None
+        self.verifying_archive = False
 
     def to_dict(self):
         return {
@@ -4292,7 +4326,7 @@ class MainWindow(QMainWindow):
             if task.tree_item.text(SOURCE_COL) != label:
                 task.tree_item.setText(SOURCE_COL, label)
                 task.tree_item.setToolTip(SOURCE_COL, f"Source: {label}")
-            task.tree_item.setText(2, task.status)
+            task.tree_item.setText(2, "Verifying..." if task.verifying_archive else task.status)
             # Apply word wrap to the tooltip text to avoid very long horizontal lines
             if "Error" in task.status and task.error_message:
                 import textwrap
@@ -4342,6 +4376,7 @@ class MainWindow(QMainWindow):
             any_error = False
             any_downloading = False
             extracting_progress = []
+            verifying = False
             task_sources = set()
 
             child_count = batch_item.childCount()
@@ -4373,6 +4408,7 @@ class MainWindow(QMainWindow):
                         all_completed = False
                     if task.status == "Extracting...":
                         extracting_progress.append(task.extract_progress)
+                        verifying |= task.verifying_archive
                     if "Error" in task.status:
                         any_error = True
                     if task.status in ("Downloading", "Starting...", "Pending"):
@@ -4426,7 +4462,7 @@ class MainWindow(QMainWindow):
                     eta_seconds = remaining_bytes_batch / (total_speed * 1024 * 1024)
                     eta_str = self.format_eta(eta_seconds)
             
-            batch_item.setText(2, batch_status)
+            batch_item.setText(2, "Verifying..." if verifying else batch_status)
             batch_item.setToolTip(2, "")
             batch_item.setText(3, prog_str)
             batch_item.setText(4, speed_str)
@@ -4797,6 +4833,48 @@ class MainWindow(QMainWindow):
                 return False
         return True
 
+    def _verify_before_extraction(self, tasks, volumes, seven_zip, should_stop):
+        """Only verify sets that Auto-Extract will actually open."""
+        starts = set(volumes)
+        names = analyze_filenames(QueuedFile(t.save_dir, t.filename) for t in tasks)
+        members = set()
+        for group in names.sets:
+            paths = {os.path.join(group.folder, v.filename) for v in group.volumes}
+            if starts.intersection(paths):
+                members.update(paths)
+        inputs = [VolumeInput(t.filepath, t.total_bytes or None)
+                  for t in tasks if t.filepath in members]
+
+        def progress(value):
+            for task in tasks:
+                task.extract_progress = value
+
+        for task in tasks:
+            task.verifying_archive = True
+        try:
+            result = verify_archive_files(
+                inputs, shutil.which(seven_zip) if seven_zip else None,
+                on_progress=progress, should_stop=should_stop)
+        finally:
+            for task in tasks:
+                task.verifying_archive = False
+                task.extract_progress = None
+        if result.cancelled or should_stop():
+            raise ExtractionCancelled()
+        failures = [f"{group.entry_volume or group.base} — {group.message}"
+                    for group in result.sets if group.outcome is not Outcome.VERIFIED]
+        if not starts.issubset(members):
+            failures.append("An archive could not be checked by 7-Zip.")
+        if not failures:
+            return True
+        message = "Auto-Extract stopped before writing files. " + " ".join(failures[:3])
+        for task in tasks:
+            task.status = "Extract Error (Verification)"
+            task.error_message = message
+        self.extracted_folders.discard(tasks[0].save_dir)
+        self.trigger_history_save()
+        return False
+
     def extract_folder(self, tasks_in_folder, force=False):
         save_dir = tasks_in_folder[0].save_dir
 
@@ -4825,6 +4903,11 @@ class MainWindow(QMainWindow):
                     t.error_message = "No supported extractor was found. Install 7-Zip or WinRAR, then retry extraction."
                 self.extracted_folders.discard(save_dir)
                 return
+
+            if not force and self.settings.get("verify_before_extract", False):
+                if not self._verify_before_extraction(
+                        tasks_in_folder, vols_to_extract, seven_zip, should_stop):
+                    return
 
             listings = [list_archive(seven_zip, vol) if seven_zip else None for vol in vols_to_extract]
 

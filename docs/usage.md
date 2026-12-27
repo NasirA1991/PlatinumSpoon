@@ -79,7 +79,17 @@ Select a batch or check every part of an archive. Right-click the selection and 
 - **Check Archive Parts** looks for missing or duplicate numbers in queued filenames. It works before downloading. A sequence without gaps could still be missing its last part.
 - **Verify Integrity** checks finished files against known sizes and runs a read-only 7-Zip test. You can cancel without changing the queue. A passing test cannot establish who created the archive.
 
-Neither action extracts, deletes or downloads files. An ambiguous result means the check could not identify a specific bad part. Encrypted archives require a separate password-aware tool.
+The Gofile picker warns when you leave out a known part, including the last part.
+You can still download a subset.
+
+For an automatic check, enable **Tools → Settings → Downloads → Verify archives before Auto-Extract**.
+This is off by default. With **Auto-Extract** enabled, PlatinumSpoon tests the batch
+with 7-Zip before unpacking. This takes extra time. If a test fails, extraction stops
+and the downloaded files stay in place. Hover over the error for details. After
+fixing the problem, use **Verify Integrity** again. **Extract Now** runs without
+the automatic check.
+
+Neither right-click check extracts, deletes or downloads files. An ambiguous result means the check could not identify a specific bad part. Encrypted archives require a separate password-aware tool.
 
 ### Adjust speed and background behavior
 
