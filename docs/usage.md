@@ -40,6 +40,9 @@ New profiles use your system Downloads folder. Change **Save To** to choose anot
 | A page listing downloads | Click **Scan Web Page**, enter the address and review the results. Click **Add to Queue**. The scanner may miss links loaded by scripts. |
 | A text, HTML or DLC file | Drop the file onto the window or use **File → Import Links from File**. This adds items directly to the queue and skips URLs already queued. Multiple packages can create several batches. |
 
+For Gofile, use the original **gofile.io/d/** share link. A copied storage URL
+may require a session. PlatinumSpoon sends no browser cookies to pasted storage URLs.
+
 **Gofile folders.** Paste a public folder link and click **Add to Queue**. The picker
 shows filenames, subfolder paths and sizes. Choose **Select All** or check individual
 files, name the batch and click **Add to Queue**. All selected files go into one

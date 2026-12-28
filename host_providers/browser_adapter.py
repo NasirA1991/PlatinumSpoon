@@ -134,7 +134,9 @@ def request_with_safe_redirects(session, method, url, *, headers, cookies,
     for redirects in range(max_redirects + 1):
         hop_cookies = dict(cookies or {}) if same_origin(url, current) else {}
         kwargs = {
-            "headers": headers,
+            # A resumed byte offset refers to the file on disk, never to
+            # the encoded representation used by HTTP compression.
+            "headers": {**headers, "Accept-Encoding": "identity"},
             "cookies": hop_cookies,
             "allow_redirects": False,
             "discard_cookies": True,

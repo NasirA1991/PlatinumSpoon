@@ -617,7 +617,7 @@ import queue_filters
 from queue_manager import QueueManager
 from ui_style import button_style
 from providers import filename_from_link, filename_from_content_disposition
-from providers import source_label
+from providers import source_label, direct_error_hint
 from host_providers import (
     FileUnavailable, OperationCancelled, ProviderError, ProviderTimeout,
     ResolutionKind, TransferMode, TransientProviderError, UnsupportedLink,
@@ -630,7 +630,7 @@ import user_stats
 from extraction import list_archive, is_extracted, run_with_progress, ExtractionCancelled
 from transfer import (
     reserve_destination, removal_plan, diagnostic_text, redact_sensitive_text,
-    response_plan, check_size,
+    response_plan, session_response_plan, encoded_body, check_size,
 )
 from segmented import (
     BandwidthLimiter,
@@ -5567,6 +5567,11 @@ class MainWindow(QMainWindow):
                         task, IOError(f"Server rejected the resume range (HTTP 416); "
                                       f"local size {initial_size} bytes."))
                 return
+            hint = direct_error_hint(task.link, he.code)
+            if hint:
+                task.status, task.error_message = "Error", hint
+                self.trigger_history_save()
+                return
             self._update_download_failed(task, he)
         except Exception as e:
             self._update_download_failed(task, e)
@@ -5777,6 +5782,8 @@ class MainWindow(QMainWindow):
                             head_req.headers.get('content-length', 0))
                     except (TypeError, ValueError):
                         total_size = 0
+                    if encoded_body(head_req.headers):
+                        total_size = 0
                     # Code-only links (Gofile uses /d/<code>) have no file
                     # extension yet. Take the server's file name before the
                     # destination is reserved, just like the direct downloader.
@@ -5856,9 +5863,9 @@ class MainWindow(QMainWindow):
                             f"Download request failed. Server returned HTTP {r.status_code}.")
                     return
 
-                initial_size, expected = response_plan(
+                initial_size, expected = session_response_plan(
                     r.status_code, r.headers, initial_size)
-                task.total_bytes = expected or total_size
+                task.total_bytes = 0 if encoded_body(r.headers) else (expected or total_size)
                 mode = "ab" if initial_size else "wb"
                 if self._stopped(task):
                     return
@@ -5902,6 +5909,7 @@ class MainWindow(QMainWindow):
                                     100.0, (task.downloaded_bytes / task.total_bytes) * 100)
 
                 task.downloaded_bytes = check_size(task.filepath, task.total_bytes)
+                task.total_bytes = task.downloaded_bytes
                 task.progress = 100
                 task.speed = 0
                 task.status = "Completed"

@@ -113,6 +113,21 @@ def reserve_destination(task):
             index += 1
 
 
+def encoded_body(headers):
+    encoding = headers.get("content-encoding") or headers.get("Content-Encoding")
+    return bool(encoding and encoding.strip().lower() != "identity")
+
+
+def session_response_plan(status, headers, offset):
+    # curl decodes compressed bodies. Some servers ignore Accept-Encoding.
+    if encoded_body(headers):
+        if status == 206:
+            raise IOError("Cannot resume a compressed range. The partial file was kept.")
+        if status == 200:
+            return 0, 0
+    return response_plan(status, headers, offset)
+
+
 def response_plan(status, headers, offset):
     """Return the safe write offset and full size for an open-ended GET."""
     if status == 200:

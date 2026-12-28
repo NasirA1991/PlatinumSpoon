@@ -24,7 +24,11 @@ derived values cover every registered host in registration order:
 Kept Qt-free (stdlib only): importing this module pulls in neither Qt, the
 browser solver, nor curl, and starts nothing.
 """
+from urllib.parse import urlsplit
+
 from host_providers import default_registry
+from host_providers.gofile import GOFILE
+from host_providers.registry import host_matches
 from host_providers.filekeeper import (ResolveError, parse_countdown,
                                        resolve_form_link)
 from host_providers.naming import (filename_from_content_disposition,
@@ -108,3 +112,14 @@ def source_label(link):
     if provider is None:
         return "Unknown"
     return _SOURCE_LABELS.get(provider.name, provider.name.replace("_", " ").title())
+
+
+def direct_error_hint(link, status):
+    """Explain a rejected storage link without guessing credentials or retrying it."""
+    if status in (401, 403):
+        parsed = urlsplit(link)
+        if (host_matches(parsed.hostname, GOFILE.domains[0])
+                and GOFILE.is_direct_download(parsed)):
+            return ("Gofile denied access to this storage link. Paste the original "
+                    "gofile.io/d/ share link so the browser can open a fresh session.")
+    return None

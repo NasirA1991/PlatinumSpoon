@@ -22,7 +22,7 @@ from host_providers.browser_adapter import (
 from providers import filename_from_link
 from segmented import content_range_total
 from transfer import (
-    check_size, redact_sensitive_text, reserve_destination, response_plan,
+    check_size, redact_sensitive_text, reserve_destination, session_response_plan,
 )
 from user_stats import atomic_write_json
 
@@ -97,7 +97,7 @@ class DownloadManager:
                     content_range_total(response.headers.get("content-range")) == offset):
                 total = offset
             else:
-                offset, total = response_plan(response.status_code, response.headers, offset)
+                offset, total = session_response_plan(response.status_code, response.headers, offset)
                 with open(task.filepath, "ab" if offset else "wb") as output:
                     last = time.monotonic()
                     done = offset

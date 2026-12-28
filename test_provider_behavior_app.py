@@ -770,6 +770,48 @@ def test_fake_transfer_exception_is_never_printed():
         assert SYNTHETIC_SECRET not in text, text
 
 
+def test_session_gzip_despite_identity_desktop_and_cli():
+    import gzip
+    fixture = RecordingServer().start()
+    body = b"test payload" * 1000
+    fixture.route("/gzip", headers={"Content-Encoding": "gzip"}, body=gzip.compress(body))
+    link = "https://datanodes.to/gzip-demo"
+    script = {link: {"direct_url": fixture.url("/gzip"), "cookies": {}, "user_agent": "UA"}}
+    old = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            win = window()
+            win.turnstile_solver = ScriptedSolver(script)
+            task = app.DownloadTask(link, root, "desktop")
+            win.download_worker(task)
+            assert task.status == "Completed", task.error_message
+            assert task.total_bytes == len(body)
+            assert Path(task.filepath).read_bytes() == body
+            os.chdir(root)
+            try:
+                with captured_output():
+                    assert _cli_manager([link], script, root).run() == 0
+                assert Path("gzip-demo").read_bytes() == body
+            finally:
+                os.chdir(old)
+    finally:
+        fixture.stop()
+
+
+def test_denied_gofile_storage_link_requests_share():
+    fixture = RecordingServer().start()
+    fixture.route("/denied", status=403)
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            link = "https://storage.gofile.io/download/web/demo/sample.zip"
+            task = app.DownloadTask(link, root, "sample.zip")
+            window()._download_direct_file(task, fixture.url("/denied"))
+            assert task.status == "Error"
+            assert "gofile.io/d/" in task.error_message, task.error_message
+    finally:
+        fixture.stop()
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
