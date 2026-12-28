@@ -668,7 +668,7 @@ def load_settings():
         "show_solver_browser": False,
         "column_widths": {},
         "skip_delete_confirmation": False,
-        "show_warning_dialog": True,
+        "show_warning_dialog": False,
         "last_update_check": 0.0,
         "start_with_windows": False,
         "close_to_tray": False,
@@ -1067,14 +1067,13 @@ class StatisticsDialog(QDialog):
 
 
 class WarningDialog(QDialog):
-    """Quick-start tutorial shown on first launch (Help → Tutorial)."""
+    """Quick-start tutorial opened from Help → Tutorial."""
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"{APP_NAME} Tutorial")
         self.setMinimumWidth(560)
         self.resize(640, 620)
-        self.settings = settings
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
@@ -1117,35 +1116,9 @@ class WarningDialog(QDialog):
         )
         layout.addWidget(content, 1)
 
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setFrameShadow(QFrame.Shadow.Sunken)
-        layout.addWidget(separator)
-
-        self.dont_show_checkbox = QCheckBox("Don't show this again")
-        self.dont_show_checkbox.setToolTip(
-            "You can reopen this tutorial at any time from Help → Tutorial."
-        )
-        layout.addWidget(self.dont_show_checkbox)
-
-        close_hint = QLabel("Close this window with × when you are finished.")
-        close_hint.setAlignment(Qt.AlignmentFlag.AlignRight)
-        layout.addWidget(close_hint)
-
-    def _sync_show_setting(self):
-        self.settings["show_warning_dialog"] = not self.dont_show_checkbox.isChecked()
-
-    def accept(self):
-        self._sync_show_setting()
-        super().accept()
-
-    def reject(self):
-        self._sync_show_setting()
-        super().reject()
-
-    def closeEvent(self, event):
-        self._sync_show_setting()
-        super().closeEvent(event)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
 
 
 class SettingsDialog(QDialog):
@@ -1313,7 +1286,7 @@ class SettingsDialog(QDialog):
 
             # Reset background invisible settings as well
             self.current_settings["column_widths"] = {}
-            self.current_settings["show_warning_dialog"] = True
+            self.current_settings["show_warning_dialog"] = False
 
     def get_updated_settings(self):
         return {
@@ -1337,7 +1310,7 @@ class SettingsDialog(QDialog):
             "arrange_by": self.current_settings.get("arrange_by", "Folder"),
             "arrange_reversed": self.current_settings.get("arrange_reversed", False),
             "column_widths": self.current_settings.get("column_widths", {}),
-            "show_warning_dialog": self.current_settings.get("show_warning_dialog", True),
+            "show_warning_dialog": False,
             "last_update_check": self.current_settings.get("last_update_check", 0.0)
         }
 
@@ -1902,9 +1875,6 @@ class MainWindow(QMainWindow):
             user_stats.save_stats(self.user_stats, stats_path)
         self.arrange_queue()
         
-        if self.settings.get("show_warning_dialog", True):
-            QTimer.singleShot(100, self.show_warning_dialog)
-
         if hasattr(sys, 'frozen'):
             self.update_checker = UpdateCheckerThread(CURRENT_VERSION, GITHUB_REPO, get_settings_path())
             self.update_checker.update_available.connect(self.prompt_update)
@@ -2174,7 +2144,7 @@ class MainWindow(QMainWindow):
         help_menu.addAction("Browser Health…", lambda: self.refresh_browser_health(True))
 
         tutorial_action = QAction("&Tutorial", self)
-        tutorial_action.triggered.connect(self.show_warning_dialog_manual)
+        tutorial_action.triggered.connect(self.show_warning_dialog)
         help_menu.addAction(tutorial_action)
 
         contributing_action = QAction("C&ontributing Guide", self)
@@ -2224,7 +2194,7 @@ class MainWindow(QMainWindow):
 
         left_header = QHBoxLayout()
         left_header.setSpacing(6)
-        left_title = QLabel("DOWNLOAD QUEUE INGEST")
+        left_title = QLabel("ADD LINKS")
         left_title.setObjectName("sectionTitle")
         left_header.addWidget(left_title)
         left_header.addStretch()
@@ -2242,7 +2212,10 @@ class MainWindow(QMainWindow):
 
         self.text_links = QTextEdit()
         self.text_links.setAcceptDrops(False)  # let file drops reach the window
-        self.text_links.setPlaceholderText("Paste file links, Gofile folders or direct download URLs here, one per line…")
+        self.text_links.setPlaceholderText("Paste download links here, one per line.")
+        self.text_links.setToolTip(
+            "Paste file links, public Gofile folder links or direct download URLs.\n"
+            "Use Scan Web Page to find links on a page.")
         self.text_links.setAcceptRichText(False)
         self.text_links.setFixedHeight(77)
         self.text_links.installEventFilter(self)
@@ -3289,15 +3262,7 @@ class MainWindow(QMainWindow):
         ChangelogDialog(self.base_dir, self).exec()
 
     def show_warning_dialog(self):
-        dialog = WarningDialog(self.settings, self)
-        dialog.exec()
-        save_settings(self.settings)
-
-    def show_warning_dialog_manual(self):
-        dialog = WarningDialog(self.settings, self)
-        dialog.dont_show_checkbox.setChecked(not self.settings.get("show_warning_dialog", True))
-        dialog.exec()
-        save_settings(self.settings)
+        WarningDialog(self.settings, self).exec()
 
     def manual_update_check(self):
         self.manual_checker = UpdateCheckerThread(CURRENT_VERSION, GITHUB_REPO, get_settings_path(), force=True)

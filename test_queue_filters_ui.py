@@ -35,10 +35,8 @@ COMBO_ERRORS = 5
 
 
 def window():
-    # Keep the first-run tutorial out of the nested Qt event loop on slow runners.
     # A previous window's deferred history save can run during processEvents.
-    with patch.object(app.MainWindow, "show_warning_dialog"), \
-            patch.object(app.MainWindow, "load_tasks_from_history"):
+    with patch.object(app.MainWindow, "load_tasks_from_history"):
         win = app.MainWindow()
     win.manager_timer.stop()
     win.timer.stop()
@@ -48,6 +46,24 @@ def window():
     win.disable_arrangement()
     win.settings["desktop_notifications"] = False
     return win
+
+
+def test_tutorial_opens_only_from_help():
+    for legacy in (False, True):
+        settings = app.load_settings()
+        settings["show_warning_dialog"] = legacy
+        with patch.object(app, "load_settings", return_value=settings), patch.object(
+                app.WarningDialog, "exec") as tutorial:
+            win = window()
+            QTest.qWait(200)
+            tutorial.assert_not_called()
+            assert "one per line" in win.text_links.placeholderText()
+            assert "Gofile" in win.text_links.toolTip()
+            action = next(a for a in win.findChildren(app.QAction)
+                          if a.text().replace("&", "") == "Tutorial")
+            action.trigger()
+            tutorial.assert_called_once()
+            win.deleteLater()
 
 
 def add_task(win, name, folder, status, link=None):
