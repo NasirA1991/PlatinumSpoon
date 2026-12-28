@@ -11,6 +11,7 @@ import math
 import tempfile
 import contextlib
 import shutil
+import html
 import uuid
 import urllib.request
 import urllib.error
@@ -1194,7 +1195,7 @@ class SettingsDialog(QDialog):
         self.skip_delete_checkbox = QCheckBox()
         self.skip_delete_checkbox.setChecked(
             bool(self.current_settings.get("skip_delete_confirmation", False)))
-        general_layout.addRow("Skip delete confirmation:", self.skip_delete_checkbox)
+        general_layout.addRow("Skip queue removal confirmation:", self.skip_delete_checkbox)
 
         # Downloads: paths, concurrency and host preferences.
         dir_layout = QHBoxLayout()
@@ -1511,6 +1512,74 @@ class DownloadSchedulerDialog(QDialog):
             "wake_timer": self.wake_cb.isChecked(),
             "keep_awake": self.keep_awake_cb.isChecked(),
         }
+
+class RemovalDialog(QDialog):
+    """Review the exact queue rows affected, grouped by destination."""
+
+    def __init__(self, tasks, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Remove downloads")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
+        count = len(tasks)
+        subject = "1 download" if count == 1 else f"{count} downloads"
+        layout.addWidget(QLabel(f"Remove {subject} from the queue?"))
+
+        self.files = tree = QTreeWidget()
+        tree.setHeaderLabels(["File name", "Status", "Downloaded"])
+        tree.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        tree.setRootIsDecorated(False)
+        tree.setItemsExpandable(False)
+        tree.setIndentation(12)
+        tree.header().setStretchLastSection(False)
+        tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2):
+            tree.header().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        folders = {}
+        for task in tasks:
+            directory, name = os.path.split(task.filepath)
+            if directory not in folders:
+                group = folders[directory] = QTreeWidgetItem(tree, [directory])
+                group.setFirstColumnSpanned(True)
+                group.setToolTip(0, "<qt>" + html.escape(directory) + "</qt>")
+                font = group.font(0)
+                font.setBold(True)
+                group.setFont(0, font)
+            row = QTreeWidgetItem(folders[directory], [
+                name, task.status, format_byte_total(task.downloaded_bytes)])
+            row.setToolTip(0, "<qt>" + html.escape(task.filepath) + "</qt>")
+            row.setTextAlignment(2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        tree.expandAll()
+        layout.addWidget(tree)
+
+        self.disk = QCheckBox("Also permanently delete the files from disk")
+        self.skip = QCheckBox("Skip this prompt for queue removal only")
+        layout.addWidget(self.disk)
+        layout.addWidget(self.skip)
+        self.warning = QLabel("This bypasses the recycle bin and cannot be undone.")
+        self.warning.hide()
+        layout.addWidget(self.warning)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.confirm = buttons.addButton("Remove from queue", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.confirm.setAutoDefault(False)
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.disk.toggled.connect(self._update_action)
+        self.resize(740, 210 + min(10, count + len(folders)) * 30)
+
+    def _update_action(self, delete):
+        self.skip.setChecked(False)
+        self.skip.setVisible(not delete)
+        self.warning.setVisible(delete)
+        self.confirm.setText("Delete from disk" if delete else "Remove from queue")
+        self.confirm.setObjectName("dangerBtn" if delete else "")
+        self.confirm.style().unpolish(self.confirm)
+        self.confirm.style().polish(self.confirm)
+
 
 class FolderSelectionDialog(QDialog):
     """Choose files before mutating the download queue."""
@@ -4584,37 +4653,20 @@ class MainWindow(QMainWindow):
         delete_files = False
         
         if not self.settings.get("skip_delete_confirmation", False):
-            dialog = QDialog(self)
-            dialog.setWindowTitle("Confirm Delete")
-            layout = QVBoxLayout(dialog)
-            
-            label = QLabel(f"Are you sure you want to delete {len(tasks_to_delete)} selected task(s)?")
-            layout.addWidget(label)
-            
-            paths = QTextEdit()
-            paths.setReadOnly(True)
-            paths.setPlainText("\n".join(t.filepath for t in tasks_to_delete))
-            layout.addWidget(paths)
-            file_checkbox = QCheckBox("Also delete downloaded files from disk")
-            layout.addWidget(file_checkbox)
-            
-            dont_ask_checkbox = QCheckBox("Don't ask again")
-            layout.addWidget(dont_ask_checkbox)
-            
-            button_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Yes | QDialogButtonBox.StandardButton.No)
-            button_box.accepted.connect(dialog.accept)
-            button_box.rejected.connect(dialog.reject)
-            layout.addWidget(button_box)
-            
-            if dialog.exec() == QDialog.DialogCode.Accepted:
-                delete_files = file_checkbox.isChecked()
-                if dont_ask_checkbox.isChecked():
-                    self.settings["skip_delete_confirmation"] = True
-                    self.skip_delete_checkbox.setChecked(True) if hasattr(self, 'skip_delete_checkbox') else None
-                    save_settings(self.settings)
-            else:
-                return # Cancelled
-                
+            reviewed = [t.filepath for t in tasks_to_delete]
+            dialog = RemovalDialog(tasks_to_delete, self)
+            accepted = dialog.exec() == QDialog.DialogCode.Accepted
+            dialog.deleteLater()
+            if not accepted:
+                return
+            if reviewed != [t.filepath for t in tasks_to_delete] or not set(tasks_to_delete).issubset(self.tasks):
+                QMessageBox.warning(self, "Queue changed", "Review the selection again. Nothing was removed.")
+                return
+            delete_files = dialog.disk.isChecked()
+            if not delete_files and dialog.skip.isChecked():
+                self.settings["skip_delete_confirmation"] = True
+                save_settings(self.settings)
+
         if any(t.uid in self.workers or t.status == "Extracting..." or
                (delete_files and self._shared_destination(t)) for t in tasks_to_delete):
             QMessageBox.warning(self, "Busy", "A selected file is in use. No tasks were deleted.")
