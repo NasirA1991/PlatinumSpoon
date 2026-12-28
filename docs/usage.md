@@ -67,6 +67,14 @@ Opening a DLC container requires an internet connection. PlatinumSpoon sends a k
 | Find the files | Right-click and choose **Open Folder**. |
 | Copy a link | After a download starts, right-click and choose **Copy Direct Link**. **Copy Links** copies every resolved URL in the queue. These links can expire or grant temporary access. Keep them private. |
 
+### Manage Queue
+
+Click **Manage Queue** to reorder the whole queue, including filtered rows.
+Drag a batch or a file, or use **Top**, **Up**, **Down** and **Bottom**.
+Files stay in their own batch. **Undo** reverses a move. **Apply Order**
+saves the new order and turns off automatic sorting. **Cancel** discards
+changes. Neither action interrupts active downloads.
+
 ### Search and filter the queue
 
 The **Search** box above the queue list narrows the view as you type. It matches file names, batch folder names and host names, never the full links, so tokens stay out of the view. Press **Ctrl+F** to jump to the box and **Esc** to clear it.
@@ -137,6 +145,7 @@ To locate the local files, open your home folder (`%USERPROFILE%` on Windows or 
 | --- | --- |
 | `.platinumspoon_settings.json` | Preferences and schedule |
 | `.platinumspoon_history.json` | Queue, original links and paths |
+| `.platinumspoon_history.json.recovery` | Local copy of the current queue for unreadable history. Invalid individual rows are skipped on startup. |
 | `.platinumspoon_stats.json` | Lifetime totals |
 | `.platinumspoon_offpeak_report.jsonl` | Scheduled download summaries |
 | `.platinumspoon.log` | Diagnostic messages |

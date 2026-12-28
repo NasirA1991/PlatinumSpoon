@@ -7,6 +7,7 @@ import subprocess
 import json
 import logging
 import logging.handlers
+import math
 import tempfile
 import contextlib
 import shutil
@@ -609,6 +610,7 @@ from update_logic import UpdateCheckerThread, extract_verified_update
 import datetime as _dt
 import scheduler as offpeak
 import queue_filters
+from queue_manager import QueueManager
 from ui_style import button_style
 from providers import filename_from_link, filename_from_content_disposition
 from providers import source_label
@@ -1729,25 +1731,86 @@ class DownloadTask:
 def get_history_path():
     return os.path.expanduser("~/.platinumspoon_history.json")
 
-def load_history():
-    history_path = get_history_path()
-    tasks = []
-    if os.path.exists(history_path):
+def _restore_history_row(row):
+    # Validate fields used by the UI, scheduler and destination handling
+    # before attaching anything to the live queue.
+    if not isinstance(row, dict):
+        raise ValueError
+    for key in ("link", "base_save_dir", "status"):
+        value = row.get(key)
+        if not isinstance(value, str) or not value.strip() or "\0" in value:
+            raise ValueError
+    for key in ("folder_name", "filename"):
+        value = row.get(key)
+        if value is not None and (not isinstance(value, str) or value in (".", "..")
+                                  or any(c in value for c in ("/", "\\", "\0"))
+                                  or os.path.splitdrive(value)[0]):
+            raise ValueError
+    for key in ("total_bytes", "downloaded_bytes", "progress", "added_at"):
+        value = row.get(key, 0)
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise ValueError
+    if row.get("added_at"):
+        _dt.datetime.fromtimestamp(row["added_at"])
+    if not isinstance(row.get("error_message", ""), str):
+        raise ValueError
+    if row.get("uid") and not isinstance(row["uid"], str):
+        raise ValueError
+    task = DownloadTask.from_dict(row)
+    if task.filename in (".", "..") or task.folder_name in (".", ".."):
+        raise ValueError
+    return task
+
+
+def load_history(notify=None):
+    path = get_history_path()
+    if not os.path.exists(path):
+        return []
+    for candidate in (path, path + ".recovery"):
         try:
-            with open(history_path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                for item_data in data:
-                    tasks.append(DownloadTask.from_dict(item_data))
-        except Exception:
-            pass
-    return tasks
+            with open(candidate, encoding="utf-8") as stream:
+                rows = json.load(stream)
+            if not isinstance(rows, list):
+                continue
+        except (OSError, ValueError, RecursionError):
+            continue
+        tasks, seen = [], set()
+        for row in rows:
+            try:
+                task = _restore_history_row(row)
+            except (KeyError, TypeError, ValueError, OSError, OverflowError):
+                continue
+            if task.uid in seen:
+                task.uid = uuid.uuid4().hex
+            seen.add(task.uid)
+            tasks.append(task)
+        if rows and not tasks:
+            continue
+        if candidate != path or len(tasks) != len(rows):
+            message = f"Recovered {len(tasks)} queued downloads"
+            if candidate != path:
+                message += " from the recovery copy"
+            if len(tasks) != len(rows):
+                message += f". Skipped {len(rows) - len(tasks)} invalid entries"
+            if notify:
+                notify(message + ".")
+        return tasks
+    if notify:
+        notify("Queue history could not be read. No downloads were restored.")
+    return []
+
 
 def save_history(tasks):
-    history_path = get_history_path()
+    path = get_history_path()
     try:
-        user_stats.atomic_write_json(history_path, [t.to_dict() for t in tasks])
-    except Exception as e:
-        logging.error("Failed to save history: %s", e)
+        rows = [t.to_dict() for t in tasks]
+        user_stats.atomic_write_json(path, rows)
+        # Mirror the current queue, including removals. Transient URLs and
+        # cookies are excluded by the same serializer used for history.
+        user_stats.atomic_write_json(path + ".recovery", rows)
+    except (OSError, TypeError, ValueError):
+        logging.error("Could not save queue history or its recovery copy.")
+
 
 class MainWindow(QMainWindow):
     # Emitted from the file-reading thread: ([(package, [urls])], [error text]).
@@ -2091,6 +2154,7 @@ class MainWindow(QMainWindow):
         schedule_action = QAction("&Download Scheduler...", self)
         schedule_action.triggered.connect(self.open_queue_scheduler)
         tools_menu.addAction(schedule_action)
+        tools_menu.addAction("Manage &Queue…", self.manage_queue)
 
         tools_menu.addSeparator()
 
@@ -2317,6 +2381,9 @@ class MainWindow(QMainWindow):
             QKeySequence(QKeySequence.StandardKey.Find), self)
         self.find_queue_shortcut.activated.connect(self.focus_queue_search)
 
+        manage = QPushButton("Manage Queue")
+        manage.clicked.connect(self.manage_queue)
+        filter_row.addWidget(manage)
         main_layout.addLayout(filter_row)
 
         # 2. MAIN QUEUE TREE
@@ -2832,6 +2899,26 @@ class MainWindow(QMainWindow):
             self.tree.setUpdatesEnabled(True)
             self.tree.blockSignals(False)
 
+    def manage_queue(self):
+        if not self.tasks:
+            self.statusBar().showMessage("Add downloads before managing the queue.", 5000)
+            return
+        dialog = QueueManager(self)
+        try:
+            if not dialog.exec():
+                return
+            ordered = dialog.ordered_tasks(self.tasks)
+            if ordered is None:
+                QMessageBox.information(self, "Manage Queue",
+                                        "The queue changed. Reopen Manage Queue to reorder it.")
+                return
+            self.tasks = ordered
+            self.disable_arrangement()
+            self.apply_queue_filter()
+            self.trigger_history_save()
+        finally:
+            dialog.deleteLater()
+
     def _sync_tasks_order_from_tree(self):
         task_by_item = {
             id(task.tree_item): task for task in self.tasks if task.tree_item
@@ -2990,7 +3077,7 @@ class MainWindow(QMainWindow):
                                 "Selected error copied. Review it before sharing.")
 
     def load_tasks_from_history(self):
-        loaded_tasks = load_history()
+        loaded_tasks = load_history(lambda message: self.statusBar().showMessage(message, 15000))
         for task in loaded_tasks:
             self.add_task_to_ui(task)
             if task.status == "Extracted":
