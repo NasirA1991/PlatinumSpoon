@@ -64,7 +64,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtGui import (
     QAction, QActionGroup, QDesktopServices, QIcon, QPixmap, QColor, QBrush, 
     QKeySequence, QPalette, QPainter, QLinearGradient, QPen, QFont,
-    QPainterPath
+    QPainterPath, QShortcut
 )
 from PyQt6.QtCore import (
     Qt, QTimer, QUrl, QEvent, QRectF, QSize, QPointF, QDate, pyqtSignal,
@@ -395,6 +395,9 @@ class ReorderableTreeWidget(QTreeWidget):
         super().dragMoveEvent(event)
 
     def dropEvent(self, event):
+        if not self.dragEnabled():
+            event.ignore()
+            return
         super().dropEvent(event)
         self.order_changed.emit()
 
@@ -605,6 +608,7 @@ from PyQt6.QtCore import QMetaObject, Q_ARG
 from update_logic import UpdateCheckerThread, extract_verified_update
 import datetime as _dt
 import scheduler as offpeak
+import queue_filters
 from ui_style import button_style
 from providers import filename_from_link, filename_from_content_disposition
 from providers import source_label
@@ -1779,6 +1783,11 @@ class MainWindow(QMainWindow):
         self.user_stats = user_stats.load_stats(stats_path)
         
         self.tasks = []
+        # Live queue search + status filter. View-only: it changes which rows
+        # are visible, never checkmarks, the queue order or background work.
+        self.queue_filter = queue_filters.QueueFilterState()
+        self._queue_filter_saved_expansions = None
+        self._queue_filter_shown_count = 0
         self.max_workers = self.settings.get("max_workers", 3)
         captcha_timeout = self.settings.get("captcha_timeout", 10)
         self.turnstile_solver = TurnstileSolver(
@@ -2258,6 +2267,58 @@ class MainWindow(QMainWindow):
 
         main_layout.addWidget(top_grid, stretch=0)
 
+        # Queue search & status filter row. Compact and keyboard friendly:
+        # Ctrl+F focuses the search, Esc clears it, Reset restores every
+        # row. Filtering changes visibility only - never the queue itself.
+        filter_row = QHBoxLayout()
+        filter_row.setSpacing(6)
+
+        self.queue_search_input = QLineEdit()
+        self.queue_search_input.setPlaceholderText("Search queue (Ctrl+F)")
+        self.queue_search_input.setClearButtonEnabled(True)
+        self.queue_search_input.setAcceptDrops(False)
+        self.queue_search_input.setToolTip(
+            "Search the live queue as you type. Matches file names, batch\n"
+            "folder names and host names. Links are never shown.\n"
+            "Ctrl+F focuses this box; Esc clears the search.")
+        self.queue_search_input.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.queue_search_input.installEventFilter(self)
+        filter_row.addWidget(self.queue_search_input)
+
+        self.queue_status_filter = QComboBox()
+        self.queue_status_filter.setToolTip(
+            "Show only tasks with these statuses. The counts update as the\n"
+            "queue changes. All always shows every task.")
+        for bucket in queue_filters.STATUS_FILTERS:
+            self.queue_status_filter.addItem(bucket, bucket)
+        self.queue_status_filter.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToContents)
+        filter_row.addWidget(self.queue_status_filter)
+
+        self.queue_filter_reset_btn = QPushButton("Reset")
+        self.queue_filter_reset_btn.setToolTip(
+            "Clear the search text and the status filter. Every hidden row,\n"
+            "the saved expansion state and the queue order are restored.")
+        self.queue_filter_reset_btn.clicked.connect(self.reset_queue_filters)
+        filter_row.addWidget(self.queue_filter_reset_btn)
+
+        self.queue_filter_count_label = QLabel("")
+        self.queue_filter_count_label.setObjectName("statLabel")
+        self.queue_filter_count_label.setVisible(False)
+        filter_row.addWidget(self.queue_filter_count_label)
+
+        self.queue_search_input.textChanged.connect(
+            self._on_queue_search_text_changed)
+        self.queue_status_filter.currentIndexChanged.connect(
+            self._on_queue_status_filter_changed)
+
+        self.find_queue_shortcut = QShortcut(
+            QKeySequence(QKeySequence.StandardKey.Find), self)
+        self.find_queue_shortcut.activated.connect(self.focus_queue_search)
+
+        main_layout.addLayout(filter_row)
+
         # 2. MAIN QUEUE TREE
         self.tree = ReorderableTreeWidget()
         self.tree.setColumnCount(9)
@@ -2390,9 +2451,11 @@ class MainWindow(QMainWindow):
         main_layout.addLayout(action_layout)
 
     def keyPressEvent(self, event):
+        if self.queue_search_input.hasFocus() or event.modifiers() != Qt.KeyboardModifier.NoModifier:
+            return super().keyPressEvent(event)
         if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             self.delete_selected()
-        elif event.key() == Qt.Key.Key_F:
+        elif event.key() == Qt.Key.Key_F and event.modifiers() == Qt.KeyboardModifier.NoModifier:
             self.force_redownload_selected()
         else:
             super().keyPressEvent(event)
@@ -2414,7 +2477,21 @@ class MainWindow(QMainWindow):
             if event.matches(QKeySequence.StandardKey.Paste):
                 self.paste_from_clipboard()
                 return True
+        if hasattr(self, "queue_search_input") and source == self.queue_search_input \
+                and event.type() == QEvent.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Escape:
+                # Esc always clears the search; with nothing to clear it
+                # hands focus back to the queue.
+                if self.queue_search_input.text():
+                    self.queue_search_input.clear()
+                else:
+                    self.tree.setFocus()
+                return True
         if hasattr(self, 'tree') and source == self.tree and event.type() == QEvent.Type.KeyPress:
+            # Plain keys only: modified keys (Ctrl+F focuses the search box)
+            # must not trigger queue actions.
+            if event.modifiers() != Qt.KeyboardModifier.NoModifier:
+                return super().eventFilter(source, event)
             if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
                 self.delete_selected()
                 return True
@@ -2454,7 +2531,10 @@ class MainWindow(QMainWindow):
 
     def show_tree_context_menu(self, position):
         item = self.tree.itemAt(position)
-        if item and not any(t.tree_item and t.tree_item.checkState(1) == Qt.CheckState.Checked for t in self.tasks):
+        # Only checkmarks on visible rows suppress the click-to-select step:
+        # a checked row hidden by a filter does not act on the queue.
+        if item and not any(t.tree_item and t.tree_item.checkState(1) == Qt.CheckState.Checked
+                            and self._queue_row_visible(t) for t in self.tasks):
             if not item.isSelected():
                 self.tree.clearSelection()
             self.tree.setCurrentItem(item)
@@ -2865,6 +2945,10 @@ class MainWindow(QMainWindow):
                 self.extracted_folders.discard(task.save_dir)
             self.tasks.append(task)
             self.trigger_history_save()
+        if self.queue_filter.is_active():
+            # New rows follow the active filter immediately (and refresh the
+            # counts); with no filter there is nothing to do.
+            self.apply_queue_filter()
 
     def copy_selected_direct_link(self):
         """Copy the resolved direct URL of the selected task(s) to the clipboard."""
@@ -3996,16 +4080,23 @@ class MainWindow(QMainWindow):
         self.text_links.clear()
 
     def toggle_select_all(self):
+        # Toggles only rows the current filter shows. Rows hidden by the
+        # search or status filter keep their checkmarks untouched.
         all_checked = True
         total_items = 0
 
         for i in range(self.tree.topLevelItemCount()):
             batch_item = self.tree.topLevelItem(i)
+            if batch_item.isHidden():
+                continue
             if batch_item.checkState(1) != Qt.CheckState.Checked:
                 all_checked = False
             for j in range(batch_item.childCount()):
+                child_item = batch_item.child(j)
+                if child_item.isHidden():
+                    continue
                 total_items += 1
-                if batch_item.child(j).checkState(1) != Qt.CheckState.Checked:
+                if child_item.checkState(1) != Qt.CheckState.Checked:
                     all_checked = False
                     
         if total_items == 0:
@@ -4016,13 +4107,18 @@ class MainWindow(QMainWindow):
 
         for i in range(self.tree.topLevelItemCount()):
             batch_item = self.tree.topLevelItem(i)
+            if batch_item.isHidden():
+                continue
             batch_item.setCheckState(1, state)
             for j in range(batch_item.childCount()):
                 child_item = batch_item.child(j)
+                if child_item.isHidden():
+                    continue
                 child_item.setCheckState(1, state)
                 
         for task in self.tasks:
-            task.is_selected = self.is_all_selected
+            if self._queue_row_visible(task):
+                task.is_selected = self.is_all_selected
 
     def handle_item_clicked(self, item, col):
         if col == 1:
@@ -4031,6 +4127,10 @@ class MainWindow(QMainWindow):
             if item.parent() is None:
                 for i in range(item.childCount()):
                     child = item.child(i)
+                    if child.isHidden():
+                        # Hidden children keep their checkmark: a filtered
+                        # view never silently selects or clears them.
+                        continue
                     child.setCheckState(1, state)
                     task = next((t for t in self.tasks if t.tree_item == child), None)
                     if task:
@@ -4046,17 +4146,169 @@ class MainWindow(QMainWindow):
         # never silently check or uncheck it.
         return
 
+    # --- Live queue search and status filters ------------------------------
+
+    def focus_queue_search(self):
+        """Ctrl+F: focus the live search box with its text pre-selected."""
+        self.queue_search_input.setFocus()
+        self.queue_search_input.selectAll()
+
+    def _on_queue_search_text_changed(self, text):
+        self.queue_filter.set_query(text)
+        self.apply_queue_filter()
+
+    def _on_queue_status_filter_changed(self, index):
+        self.queue_filter.set_bucket(
+            self.queue_status_filter.itemData(index))
+        self.apply_queue_filter()
+
+    def reset_queue_filters(self):
+        """Obvious one-click reset: no search text, All statuses, every row."""
+        self.queue_filter.clear()
+        # Block the change signals: one clear apply instead of three.
+        self.queue_search_input.blockSignals(True)
+        self.queue_search_input.clear()
+        self.queue_search_input.blockSignals(False)
+        self.queue_status_filter.blockSignals(True)
+        self.queue_status_filter.setCurrentIndex(0)
+        self.queue_status_filter.blockSignals(False)
+        self.apply_queue_filter()
+
+    def apply_queue_filter(self):
+        """User-driven apply after the search text or status bucket changed.
+
+        Active filter: hide the rows that do not match. Cleared filter: show
+        every row again and restore the expansion state from before the
+        filter was applied. The queue order never changes here.
+        """
+        self.tree.setDragEnabled(not self.queue_filter.is_active())
+        if self.queue_filter.is_active():
+            self._apply_queue_filter_pass(user_driven=True)
+        else:
+            self._clear_queue_filter_rows()
+        self.refresh_queue_filter_counts()
+
+    def _apply_queue_filter_pass(self, user_driven):
+        """One visibility pass for the active filter.
+
+        Rows are only (un)hidden; nothing is removed, re-parented or
+        reordered, so checkmarks, the queue order and background work are
+        untouched while the view is filtered.
+        """
+        if not hasattr(self, "tree"):
+            return
+        if self._queue_filter_saved_expansions is None:
+            # Remember the expansion state before the first row is hidden so
+            # clearing the filter restores exactly what the user had.
+            self._queue_filter_saved_expansions = {
+                self.tree.topLevelItem(i).data(0, BATCH_PATH_ROLE):
+                    self.tree.topLevelItem(i).isExpanded()
+                for i in range(self.tree.topLevelItemCount())
+            }
+        task_by_item = {id(t.tree_item): t for t in self.tasks if t.tree_item}
+        shown = 0
+        for i in range(self.tree.topLevelItemCount()):
+            folder = self.tree.topLevelItem(i)
+            folder_was_hidden = folder.isHidden()
+            for j in range(folder.childCount()):
+                child = folder.child(j)
+                task = task_by_item.get(id(child))
+                visible = task is not None and self.queue_filter.matches(task)
+                if child.isHidden() == visible:
+                    child.setHidden(not visible)
+                if visible:
+                    shown += 1
+            # Matching folders keep their matching children; groups with no
+            # visible task are hidden entirely.
+            folder_visible = any(
+                not folder.child(j).isHidden()
+                for j in range(folder.childCount())
+            )
+            if folder.isHidden() == folder_visible:
+                folder.setHidden(not folder_visible)
+            # Matching folders open so results are seen right away. On a
+            # timer tick only a folder that just reappeared opens.
+            if folder_visible and (user_driven or folder_was_hidden):
+                folder.setExpanded(True)
+        self._queue_filter_shown_count = shown
+
+    def _clear_queue_filter_rows(self):
+        """Show every row again and restore the pre-filter expansion state."""
+        if not hasattr(self, "tree"):
+            return
+        saved = self._queue_filter_saved_expansions or {}
+        for i in range(self.tree.topLevelItemCount()):
+            folder = self.tree.topLevelItem(i)
+            for j in range(folder.childCount()):
+                child = folder.child(j)
+                if child.isHidden():
+                    child.setHidden(False)
+            if folder.isHidden():
+                folder.setHidden(False)
+            path = folder.data(0, BATCH_PATH_ROLE)
+            if path in saved and folder.isExpanded() != saved[path]:
+                folder.setExpanded(saved[path])
+        self._queue_filter_saved_expansions = None
+        self._queue_filter_shown_count = sum(
+            1 for t in self.tasks if t.tree_item)
+
+    def _refresh_queue_filter_tick(self):
+        """Timer entry point. Cheap while no filter is active, and never a
+        tree rebuild: rows only change when the filter's verdict for them
+        changed (status change, task added, restored or removed)."""
+        if self.queue_filter.is_active():
+            self._apply_queue_filter_pass(user_driven=False)
+        self.refresh_queue_filter_counts()
+
+    def refresh_queue_filter_counts(self):
+        """Keep the status dropdown counts and the 'shown' label in sync."""
+        counts = queue_filters.bucket_counts(self.tasks)
+        for index, bucket in enumerate(queue_filters.STATUS_FILTERS):
+            text = f"{bucket} ({counts[bucket]})"
+            if self.queue_status_filter.itemText(index) != text:
+                self.queue_status_filter.setItemText(index, text)
+        if self.queue_filter.is_active():
+            label = self.queue_filter_count_label
+            text = f"{self._queue_filter_shown_count} of {len(self.tasks)} shown"
+            if label.text() != text:
+                label.setText(text)
+            if not label.isVisible():
+                label.setVisible(True)
+        elif self.queue_filter_count_label.isVisible():
+            self.queue_filter_count_label.setVisible(False)
+
+    def _queue_row_visible(self, task):
+        """Whether a task's row is shown. Hidden rows never receive queue
+        actions, so a filter can never silently act on filtered-out work."""
+        item = task.tree_item
+        if item is None or item.isHidden():
+            return False
+        parent = item.parent()
+        while parent is not None:
+            if parent.isHidden():
+                return False
+            parent = parent.parent()
+        return True
+
     def get_selected_tasks(self):
-        checked = [t for t in self.tasks if t.tree_item and t.tree_item.checkState(1) == Qt.CheckState.Checked]
+        # Checkmarks lead, but only among rows the current filter shows: a
+        # checked row hidden by the search or status filter is not acted on.
+        checked = [t for t in self.tasks
+                   if t.tree_item and t.tree_item.checkState(1) == Qt.CheckState.Checked
+                   and self._queue_row_visible(t)]
         if checked:
             return checked
 
         selected_items = self.tree.selectedItems()
         selected_tasks = []
         for item in selected_items:
+            if item.isHidden():
+                continue
             if item.parent() is None:
                 for i in range(item.childCount()):
                     child = item.child(i)
+                    if child.isHidden():
+                        continue
                     task = next((t for t in self.tasks if t.tree_item == child), None)
                     if task and task not in selected_tasks:
                         selected_tasks.append(task)
@@ -4262,7 +4514,8 @@ class MainWindow(QMainWindow):
             # 4. Remove from tasks list
             if task in self.tasks:
                 self.tasks.remove(task)
-                
+
+        self.apply_queue_filter()
         self.trigger_history_save()
                 
     def clear_finished(self):
@@ -4282,7 +4535,10 @@ class MainWindow(QMainWindow):
                         if idx >= 0:
                             self.tree.takeTopLevelItem(idx)
             self.tasks.remove(t)
-            
+
+        # Clear Done is a global action: it clears the whole queue, not just
+        # the visible rows. The filter view only needs a refresh afterwards.
+        self.apply_queue_filter()
         self.trigger_history_save()
 
     def format_eta(self, seconds):
@@ -4480,6 +4736,9 @@ class MainWindow(QMainWindow):
             batch_item.setData(1, Qt.ItemDataRole.UserRole, batch_status)
 
         self._sync_task_notifications()
+        # Live filter refresh: status changes and added/restored/removed tasks
+        # update what is visible. Visibility only; the tree is not rebuilt.
+        self._refresh_queue_filter_tick()
         self.arrange_queue()
         self.check_auto_shutdown()
         self._check_update_task_done()
@@ -4680,6 +4939,22 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self, "Extraction", f"Finish all downloads in {directory} first.")
                 continue
             to_extract[directory] = batch
+
+        # Multipart archives require the whole batch, including filtered rows.
+        hidden = {directory: sum(not self._queue_row_visible(t) for t in batch)
+                  for directory, batch in to_extract.items()}
+        if any(hidden.values()):
+            batches = "\n".join(f"  • {name} ({count} hidden)"
+                                for name, count in hidden.items() if count)
+            reply = QMessageBox.question(
+                self, "Extract hidden files?",
+                f"Extract Now processes entire batches, including {sum(hidden.values())} "
+                f"hidden file(s):\n\n{batches}\n\n"
+                "This can overwrite existing files. Extract these batches?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel)
+            if reply != QMessageBox.StandardButton.Yes:
+                return
 
         # Re-extracting overwrites what's on disk, so confirm it first.
         already = [name for name, folder_tasks in to_extract.items() if self._already_extracted(folder_tasks)]

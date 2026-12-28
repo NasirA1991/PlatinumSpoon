@@ -59,12 +59,34 @@ Opening a DLC container requires an internet connection. PlatinumSpoon sends a k
 
 | Goal | Action |
 | --- | --- |
+| Find one entry quickly | Type in the **Search** box above the list (**Ctrl+F**) or pick a status from the dropdown next to it. **Esc** clears the search; **Reset** clears both. |
 | Take a break | Click **Pause** and wait for **Paused** before clicking **Start / Resume**. Some servers restart from zero. |
 | Recover after an error | Select the failed file and click **Retry**. **Force Redownload** lists existing files and asks before deleting them. Check every path before confirming. |
 | Remove entries | **Clear Done** removes completed, extracted and cancelled entries while keeping files. Pause or cancel active work and wait for it to stop before deleting. **Delete** acts on the selection and can also remove files if you check that option. |
 | Change the order | Drag rows, or click a column heading to sort and click again to reverse it. |
 | Find the files | Right-click and choose **Open Folder**. |
 | Copy a link | After a download starts, right-click and choose **Copy Direct Link**. **Copy Links** copies every resolved URL in the queue. These links can expire or grant temporary access. Keep them private. |
+
+### Search and filter the queue
+
+The **Search** box above the queue list narrows the view as you type. It matches file names, batch folder names and host names, never the full links, so tokens stay out of the view. Press **Ctrl+F** to jump to the box and **Esc** to clear it.
+
+The status dropdown next to it shows only tasks in one state, with live counts:
+
+| Filter | Shows |
+| --- | --- |
+| **All** | All statuses matching the current search. |
+| **Active** | Downloading, starting, solving or waiting for a CAPTCHA, and extracting. |
+| **Queued** | Waiting for a free slot. |
+| **Paused** | Paused and cancelled. |
+| **Completed** | Completed, extracted and extract-cancelled. |
+| **Errors** | Failed downloads, CAPTCHA timeouts and extraction errors. |
+
+**Reset** clears both at once. While a filter is active, matching folders open automatically and groups without matches are hidden; clearing the filters brings back the previous expansion state and queue order.
+
+Filtering changes what is shown, nothing else. Checkmarks, the queue order and running downloads are untouched, and queue actions apply only to the rows you can see: a checked entry hidden by a filter is not started, paused, cancelled, retried, redownloaded or deleted until it is visible again. **Clear Done** and **Copy Links** keep working on the whole queue. Reset the filters before dragging rows to reorder them.
+
+**Extract Now** needs the whole batch for multipart archives. If a batch includes hidden files, the app lists the affected batches and asks before including those files. Cancel to leave every batch untouched. Automatic extraction continues independently of filters.
 
 ### Extract archives
 
