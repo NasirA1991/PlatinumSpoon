@@ -172,7 +172,8 @@ def validate_settings(settings):
     import scheduler
 
     bounds = {"max_workers": (1, 10), "max_connections": (1, 16),
-              "captcha_timeout": (5, 120), "bandwidth_limit": (0, 1000)}
+              "captcha_timeout": (5, 120), "bandwidth_limit": (0, 1000),
+              "bandwidth_limit_bytes": (0, 1_048_576_000)}
     flags = {"extract_after_download", "auto_retry_errors", "show_solver_browser",
              "skip_delete_confirmation", "show_warning_dialog", "start_with_windows",
              "close_to_tray", "desktop_notifications", "arrange_reversed"}

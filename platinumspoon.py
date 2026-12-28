@@ -654,6 +654,13 @@ def download_directory(value=""):
     return os.path.abspath(os.path.expanduser(value))
 
 
+def bandwidth_bytes(settings):
+    """Older settings stored whole multiples of 1,048,576 bytes per second."""
+    if "bandwidth_limit_bytes" in settings:
+        return settings["bandwidth_limit_bytes"]
+    return settings.get("bandwidth_limit", 0) * 1024**2
+
+
 def load_settings():
     default_downloads = download_directory()
 
@@ -842,21 +849,21 @@ def apply_theme(app, theme_name):
                 "window": "#091525", "text": "#e8f2ff", "base": "#07111f",
                 "alternate": "#12243a", "tooltip": "#142a44",
                 "button": "#18314d", "button_text": "#c7d7ea",
-                "bright": "#fb7185", "accent": "#0ea5e9",
+                "bright": "#fb7185", "accent": "#0369a1", "link": "#0ea5e9",
                 "qss": NAVY_THEME_QSS,
             },
             "Coffee": {
                 "window": "#21150e", "text": "#f3e6d5", "base": "#1a120d",
                 "alternate": "#302016", "tooltip": "#38261b",
                 "button": "#422d20", "button_text": "#ddcbb5",
-                "bright": "#f08080", "accent": "#cf8245",
+                "bright": "#f08080", "accent": "#9a5b2b", "link": "#cf8245",
                 "qss": COFFEE_THEME_QSS,
             },
             "Plum": {
                 "window": "#1d1022", "text": "#f4e9fa", "base": "#160d1a",
                 "alternate": "#2b1732", "tooltip": "#321b3b",
                 "button": "#3b2345", "button_text": "#dfcbea",
-                "bright": "#fb7185", "accent": "#a855f7",
+                "bright": "#fb7185", "accent": "#8134be", "link": "#a855f7",
                 "qss": PLUM_THEME_QSS,
             },
         }
@@ -1200,7 +1207,7 @@ class SettingsDialog(QDialog):
         # Downloads: paths, concurrency and host preferences.
         dir_layout = QHBoxLayout()
         default_dir = self.current_settings.get(
-            "default_save_dir", os.path.join(os.path.expanduser("~"), "Downloads"))
+            "default_save_dir", download_directory())
         self.dir_input = QLineEdit(default_dir)
         browse_btn = QPushButton("Browse...")
         browse_btn.clicked.connect(self.browse_dir)
@@ -1222,11 +1229,12 @@ class SettingsDialog(QDialog):
         downloads_layout.addRow("Connections per Download:", self.connections_spinbox)
 
         self.bandwidth_spinbox = QSpinBox()
-        self.bandwidth_spinbox.setRange(0, 1000)  # 0 means unlimited
-        self.bandwidth_spinbox.setSuffix(" MB/s")
+        self.bandwidth_spinbox.setRange(0, 1_048_576)  # 0 means unlimited
+        self.bandwidth_spinbox.setSuffix(" KB/s")
         self.bandwidth_spinbox.setSpecialValueText("Unlimited")
-        self.bandwidth_spinbox.setValue(self.current_settings.get("bandwidth_limit", 0))
-        downloads_layout.addRow("Global Bandwidth Limit:", self.bandwidth_spinbox)
+        self.initial_rate = bandwidth_bytes(self.current_settings)
+        self.bandwidth_spinbox.setValue(round(self.initial_rate / 1000))
+        downloads_layout.addRow("Global Bandwidth Limit (KB/s):", self.bandwidth_spinbox)
 
         self.captcha_spinbox = QSpinBox()
         self.captcha_spinbox.setRange(5, 120)
@@ -1286,11 +1294,7 @@ class SettingsDialog(QDialog):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No)
         if reply == QMessageBox.StandardButton.Yes:
-            if sys.platform == "win32":
-                default_dir = os.path.join(os.path.expanduser("~"), "Downloads")
-            else:
-                default_dir = os.path.abspath(".")
-
+            default_dir = download_directory()
             self.theme_combo.setCurrentText("Dark")
             self.dir_input.setText(default_dir)
             self.workers_spinbox.setValue(3)
@@ -1316,7 +1320,8 @@ class SettingsDialog(QDialog):
             "default_save_dir": self.dir_input.text(),
             "max_workers": self.workers_spinbox.value(),
             "max_connections": self.connections_spinbox.value(),
-            "bandwidth_limit": self.bandwidth_spinbox.value(),
+            "bandwidth_limit_bytes": (self.initial_rate if self.bandwidth_spinbox.value() ==
+                                      round(self.initial_rate / 1000) else self.bandwidth_spinbox.value() * 1000),
             "captcha_timeout": self.captcha_spinbox.value(),
             "show_solver_browser": self.show_solver_checkbox.isChecked(),
             "extract_after_download": self.extract_checkbox.isChecked(),
@@ -1917,7 +1922,7 @@ class MainWindow(QMainWindow):
             self.setWindowIcon(QIcon(icon_path))
         
         self.settings = load_settings()
-        self.limiter = BandwidthLimiter(self.settings.get("bandwidth_limit", 0) * 1024**2)
+        self.limiter = BandwidthLimiter(bandwidth_bytes(self.settings))
         self.workers = {}
         self._history_save_timer = QTimer(self)
         self._history_save_timer.setSingleShot(True)
@@ -2331,7 +2336,7 @@ class MainWindow(QMainWindow):
         dir_label.setObjectName("statLabel")
         dir_row.addWidget(dir_label)
 
-        default_dir = self.settings.get("default_save_dir", os.path.join(os.path.expanduser("~"), "Downloads"))
+        default_dir = self.settings.get("default_save_dir", download_directory())
         self.dir_input = QLineEdit(default_dir)
         self.dir_input.setAcceptDrops(False)
         dir_row.addWidget(self.dir_input)
@@ -2566,6 +2571,11 @@ class MainWindow(QMainWindow):
         self.retry_btn.setObjectName("purpleBtn")
         self.retry_btn.clicked.connect(self.retry_selected)
         action_layout.addWidget(self.retry_btn)
+
+        action_layout.addStretch()
+        main_layout.addLayout(action_layout)
+        action_layout = QHBoxLayout()
+        action_layout.setSpacing(8)
 
         self.force_redownload_btn = QPushButton("Force Redownload")
         self.force_redownload_btn.setObjectName("darkRedBtn")
@@ -3380,7 +3390,7 @@ class MainWindow(QMainWindow):
             "changelog viewer.</li>"
             "<li>More reliable browser solving, verified resume sizes and "
             "broader browser detection.</li>"
-            "<li>Ready-to-run Windows and Linux packages.</li>"
+            "<li>See the release page for available Windows, macOS and Linux downloads.</li>"
             "</ul>"
             "<p>"
             "<a href='https://github.com/NasirA1991/PlatinumSpoon'>GitHub repository</a>"
@@ -3755,8 +3765,9 @@ class MainWindow(QMainWindow):
             # Merge (not replace) so keys the dialog doesn't manage — e.g. the
             # off-peak "schedule" — are preserved.
             updated_settings.pop("last_update_check", None)
+            self.settings.pop("bandwidth_limit", None)
             self.settings.update(updated_settings)
-            self.limiter.set_rate(self.settings.get("bandwidth_limit", 0) * 1024**2)
+            self.limiter.set_rate(bandwidth_bytes(self.settings))
             save_settings(self.settings)
             self.switch_theme(self.settings.get("theme", "Dark"))
             self.max_workers = self.settings.get("max_workers", 3)
@@ -3764,7 +3775,7 @@ class MainWindow(QMainWindow):
             self.turnstile_solver.TOKEN_TIMEOUT = new_timeout
             self.turnstile_solver.show_window = self.settings.get("show_solver_browser", False)
             default_dir = self.settings.get(
-                "default_save_dir", os.path.join(os.path.expanduser("~"), "Downloads"))
+                "default_save_dir", download_directory())
             self.dir_input.setText(default_dir)
             self.extract_checkbox.setChecked(
                 self.settings.get("extract_after_download", False))
@@ -3833,6 +3844,9 @@ class MainWindow(QMainWindow):
             return False
 
         new_settings = {**self.settings, **restored_settings}
+        if "bandwidth_limit" in restored_settings or "bandwidth_limit_bytes" in restored_settings:
+            new_settings["bandwidth_limit_bytes"] = bandwidth_bytes(restored_settings)
+            new_settings.pop("bandwidth_limit", None)
         try:
             with self._notification_lock:
                 user_stats.persist_restore(get_settings_path(), get_stats_path(),
@@ -3853,13 +3867,13 @@ class MainWindow(QMainWindow):
         """Apply the parts of a restored backup that can change live."""
         self.switch_theme(self.settings.get("theme", "Dark"))
         self.max_workers = self.settings.get("max_workers", 3)
-        self.limiter.set_rate(self.settings.get("bandwidth_limit", 0) * 1024**2)
+        self.limiter.set_rate(bandwidth_bytes(self.settings))
         self.turnstile_solver.TOKEN_TIMEOUT = self.settings.get(
             "captcha_timeout", 10)
         self.turnstile_solver.show_window = self.settings.get(
             "show_solver_browser", False)
         self.dir_input.setText(self.settings.get(
-            "default_save_dir", os.path.join(os.path.expanduser("~"), "Downloads")))
+            "default_save_dir", download_directory()))
         self.extract_checkbox.setChecked(
             self.settings.get("extract_after_download", False))
         size_unit = self.settings.get("size_unit", "MB")

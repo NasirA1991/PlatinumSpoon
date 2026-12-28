@@ -1011,6 +1011,23 @@ LIGHT_THEME_QSS = (
 )
 
 
+def _focus_rules(color):
+    # Include named controls so their semantic button borders cannot mask focus.
+    return """
+QPushButton:focus, QPushButton#primaryBtn:focus, QPushButton#successBtn:focus,
+QPushButton#warningBtn:focus, QPushButton#dangerBtn:focus,
+QPushButton#purpleBtn:focus, QPushButton#darkRedBtn:focus,
+QCheckBox:focus, QRadioButton:focus, QTreeWidget:focus,
+QTabBar::tab:selected:focus, QMenu::item:selected, QMenuBar::item:selected {
+    border: 2px solid %s;
+}
+""" % color
+
+
+DARK_THEME_QSS += _focus_rules("#ffdc80")
+LIGHT_THEME_QSS += _focus_rules("#17355b")
+
+
 def _recolor_qss(source, colors):
     """Create a complete theme while retaining the shared widget styling."""
     normalized = {key.lower(): value for key, value in colors.items()}
@@ -1031,8 +1048,8 @@ NAVY_THEME_QSS = _recolor_qss(DARK_THEME_QSS, {
     "#e6edf3": "#e8f2ff", "#f0f6fc": "#f5faff",
     "#7d8590": "#8fa8c2", "#8b949e": "#91a9c1",
     "#6e7681": "#7895b3", "#58a6ff": "#38bdf8",
-    "#1f6feb": "#0284c7", "#388bfd": "#0ea5e9",
-    "#3fb950": "#2dd4bf", "#238636": "#0f9f8f",
+    "#1f6feb": "#0369a1", "#388bfd": "#0ea5e9",
+    "#3fb950": "#2dd4bf", "#238636": "#087468",
     "#2ea043": "#14b8a6",
 })
 
@@ -1046,8 +1063,8 @@ COFFEE_THEME_QSS = _recolor_qss(DARK_THEME_QSS, {
     "#e6edf3": "#f3e6d5", "#f0f6fc": "#fff7ed",
     "#7d8590": "#b69a7c", "#8b949e": "#bda68e",
     "#6e7681": "#a98b6d", "#58a6ff": "#e0a15f",
-    "#1f6feb": "#b86f35", "#388bfd": "#cf8245",
-    "#3fb950": "#9fbd68", "#238636": "#718f42",
+    "#1f6feb": "#9a5b2b", "#388bfd": "#cf8245",
+    "#3fb950": "#9fbd68", "#238636": "#536d2d",
     "#2ea043": "#86a950",
 })
 
@@ -1062,7 +1079,7 @@ PLUM_THEME_QSS = _recolor_qss(DARK_THEME_QSS, {
     "#7d8590": "#b69ac2", "#8b949e": "#bea7c8",
     "#6e7681": "#a98bb5", "#58a6ff": "#c084fc",
     "#1f6feb": "#9333ea", "#388bfd": "#a855f7",
-    "#3fb950": "#a3d65c", "#238636": "#739b3c",
+    "#3fb950": "#a3d65c", "#238636": "#517128",
     "#2ea043": "#8fbd4d",
 })
 
@@ -1088,6 +1105,7 @@ PINE_THEME_QSS = _tinted_dark_theme(
     "#0c1b19", "#102522", "#18342f", "#25473f", "#376156",
     "#e4f4e9", "#aecdc0", "#83dfbf", "#216553", "#277360", "#e7c879")
 LINEN_THEME_QSS = _recolor_qss(LIGHT_THEME_QSS, {
+    "#1f883d": "#42642a", "#8c959f": "#776f65",
     "#ffffff": "#fffbf1", "#f6f8fa": "#f4eddd", "#d0d7de": "#d9cbb5",
     "#afb8c1": "#af987f", "#24292f": "#463930", "#1f2328": "#382b24",
     "#656d76": "#756250", "#57606a": "#705e4e", "#0969da": "#a04628",

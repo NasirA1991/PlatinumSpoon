@@ -91,7 +91,7 @@ The status dropdown next to it shows only tasks in one state, with live counts:
 | **All** | All statuses matching the current search. |
 | **Active** | Downloading, starting, solving or waiting for a CAPTCHA, and extracting. |
 | **Queued** | Waiting for a free slot. |
-| **Paused** | Paused and cancelled. |
+| **Paused** | Pausing, paused and cancelled. |
 | **Completed** | Completed, extracted and extract-cancelled. |
 | **Errors** | Failed downloads, CAPTCHA timeouts and extraction errors. |
 
@@ -141,7 +141,7 @@ The checks themselves are read-only. An ambiguous result means the check could n
 
 ### Adjust speed and background behavior
 
-In **Tools → Settings → Downloads**, **Max Concurrent Downloads** controls how many files run at once. **Connections per Download** controls how many parts of an eligible file transfer in parallel. If a host keeps rejecting connections, try one file and one connection. **Global Bandwidth Limit** sets a shared budget in MB/s across active desktop downloads. Set it to **Unlimited** to remove the cap.
+In **Tools → Settings → Downloads**, **Max Concurrent Downloads** controls how many files run at once. **Connections per Download** controls how many parts of an eligible file transfer in parallel. If a host keeps rejecting connections, try one file and one connection. **Global Bandwidth Limit** sets a shared budget in kilobytes per second (1 KB/s = 1,000 bytes per second) across active desktop downloads. Set it to **Unlimited** to remove the cap.
 
 In **Tools → Settings → General**, enable **Minimize to system tray when closing** to keep the app running on desktops with a tray. Use **File → Exit** to quit.
 

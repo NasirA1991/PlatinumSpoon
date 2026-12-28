@@ -12,7 +12,7 @@ PlatinumSpoon builds on [SilverSpoon v1.6.0](https://github.com/billysams21/Silv
 
 - **More supported hosts.** Download from [FuckingFast, DataNodes, BZZHR, FileKeeper, Gofile, FileDitch, FilesYard and Yandex Disk](#supported-hosts), plus direct HTTP(S) links.
 - **[Archive checks](docs/usage.md#check-archives).** Spot missing parts, test archives with 7-Zip and redownload identified damaged parts.
-- **Native Mac builds.** Choose the [Apple Silicon or Intel download](#install) for your Mac.
+- **macOS.** Check [Install](#install) for Apple Silicon and Intel availability. You can also [run from source](#build-from-source).
 - **Ready-to-run Linux packages.** Choose an [AppImage, Flatpak, portable archive or AUR package](docs/usage.md#linux-installation-options).
 - **More ways to add links.** [Scan a web page](docs/usage.md#add-links) for downloads or drop a DLC container or HTML file onto the queue.
 - **Queue controls.** Search filenames and batches, filter by status and use [Manage Queue](docs/usage.md#manage-queue) to reorder files or batches with undo.
@@ -22,7 +22,7 @@ PlatinumSpoon builds on [SilverSpoon v1.6.0](https://github.com/billysams21/Silv
 
 ## Install
 
-Choose a ready-to-run download below or [build from source](#build-from-source). The Windows, Mac and Linux bundles include Python, Chromium and 7-Zip. For other versions, open **Assets** on the [latest release](https://github.com/NasirA1991/PlatinumSpoon/releases/latest).
+Choose a ready-to-run download below or [build from source](#build-from-source). Ready-to-run bundles include Python, Chromium and 7-Zip. For other versions, open **Assets** on the [latest release](https://github.com/NasirA1991/PlatinumSpoon/releases/latest).
 
 | System | Best for | Download v1.8.1 | Installation |
 | --- | --- | --- | --- |
@@ -38,7 +38,7 @@ Choose a ready-to-run download below or [build from source](#build-from-source).
 
 **Which Mac do I have?** Open **Apple menu → About This Mac**. Choose Apple Silicon for an Apple M-series chip or Intel for an Intel processor.
 
-**Mac startup.** These builds are ad-hoc signed and have no Apple notarization. macOS may block first launch. Use the [published SHA-256 checksums][sums] to verify your download.
+**Mac startup.** When available, Mac builds are ad-hoc signed and have no Apple notarization. macOS may block first launch. Use the [published SHA-256 checksums][sums] to verify your download.
 
 ### Build from source
 
