@@ -434,6 +434,24 @@ def test_worker_cancellation_leaves_no_resolution_behind():
     assert solver.stopped == 0                    # worker never tears the solver down
 
 
+def test_direct_filename_anchors_and_script_endpoint():
+    assert app.filename_from_link("https://example.com/file.zip#section") == "file.zip"
+    fixture = RecordingServer().start()
+    fixture.route("/download.php", headers={
+        "Content-Disposition": 'attachment; filename="sample.bin"'}, body=PAYLOAD)
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            task = app.DownloadTask(fixture.url("/download.php?id=1"), root, "files")
+            window().download_worker(task)
+            assert task.status == "Completed", task.error_message
+            assert task.filename == "sample.bin", task.filename
+            assert Path(task.filepath).read_bytes() == PAYLOAD
+            task.filename = "download.php"
+            assert not app.needs_server_filename(task)
+    finally:
+        fixture.stop()
+
+
 def test_worker_bzzhr_downloads_direct_with_server_filename():
     fixture = RecordingServer().start()
     fixture.route("/files/", headers={

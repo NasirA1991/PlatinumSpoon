@@ -38,13 +38,14 @@ def filename_from_link(link):
     or ``?id=`` style URLs don't produce names Windows can't create.
     """
     link = link.strip()
-    if "#" in link:
-        raw = link.split("#")[-1]
-    else:
-        try:
-            parsed = urllib.parse.urlparse(link)
-            raw = parsed.path.rstrip("/").split("/")[-1] or parsed.hostname or ""
-        except Exception:
-            raw = link.rstrip("/").split("/")[-1]
+    try:
+        parsed = urllib.parse.urlparse(link)
+        host = (parsed.hostname or "").rstrip(".")
+        if parsed.fragment and (host == "fuckingfast.co" or host.endswith(".fuckingfast.co")):
+            raw = parsed.fragment
+        else:
+            raw = parsed.path.rstrip("/").split("/")[-1] or host
+    except ValueError:
+        raw = link.rstrip("/").split("/")[-1]
     name = _INVALID_FILENAME_CHARS.sub("_", urllib.parse.unquote(raw)).strip(" .")
     return name or "download"

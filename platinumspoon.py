@@ -1700,6 +1700,12 @@ class FolderSelectionDialog(QDialog):
         self.part_warning.setVisible(bool(warning))
 
 
+def needs_server_filename(task):
+    """Only adopt a server name before reserving the destination."""
+    return not task.output_id and os.path.splitext(task.filename)[1].lower() in (
+        "", ".php", ".asp", ".aspx", ".jsp", ".cgi")
+
+
 class DownloadTask:
     def __init__(self, link, base_save_dir, folder_name=None):
         self.link = link.strip()
@@ -5615,7 +5621,7 @@ class MainWindow(QMainWindow):
         """Links without an extension carry no file name, so the task would
         be named after the id with no extension. Before anything is written,
         take the name the server sends (Content-Disposition) instead."""
-        if os.path.splitext(task.filename)[1] or task.output_id:
+        if not needs_server_filename(task):
             return
         try:
             req = urllib.request.Request(url, headers={**headers, "Range": "bytes=0-0"})
@@ -5822,8 +5828,7 @@ class MainWindow(QMainWindow):
                     # Code-only links (Gofile uses /d/<code>) have no file
                     # extension yet. Take the server's file name before the
                     # destination is reserved, just like the direct downloader.
-                    if (not os.path.splitext(task.filename)[1]
-                            and not task.output_id):
+                    if needs_server_filename(task):
                         server_name = filename_from_content_disposition(
                             head_req.headers.get("content-disposition"))
                         if server_name and server_name != task.filename:
