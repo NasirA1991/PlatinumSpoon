@@ -1,7 +1,6 @@
 """Archive checks and explicit repair offers for the queue."""
 import os
 import shutil
-import stat
 import tempfile
 
 from PyQt6.QtCore import QThread, Qt, pyqtSignal
@@ -12,6 +11,7 @@ from PyQt6.QtWidgets import (
 
 from archive_verification import Outcome, QueuedFile, VolumeInput, analyze_filenames, verify_archive_files
 from segmented import state_path
+from transfer import file_stamp
 
 
 def show_report(parent, title, lines, *, repair=False, summary=None):
@@ -90,13 +90,7 @@ class VerificationWorker(QThread):
 
 
 def _stamp(task):
-    try:
-        info = os.stat(task.filepath, follow_symlinks=False)
-    except OSError:
-        return None
-    if not stat.S_ISREG(info.st_mode):
-        return None
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    return file_stamp(task.filepath)
 
 
 def snapshot(tasks):

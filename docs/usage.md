@@ -61,11 +61,13 @@ Opening a DLC container requires an internet connection. PlatinumSpoon sends a k
 | --- | --- |
 | Find one entry quickly | Type in the **Search** box above the list (**Ctrl+F**) or pick a status from the dropdown next to it. **Esc** clears the search; **Reset** clears both. |
 | Take a break | Click **Pause** and wait for **Paused** before clicking **Start / Resume**. Some servers restart from zero. |
-| Recover after an error | Select the failed file and click **Retry**. **Force Redownload** lists existing files and asks before deleting them. Check every path before confirming. |
-| Remove entries | **Clear Done** removes completed, extracted and cancelled entries while keeping files. Pause or cancel active work and wait for it to stop before deleting. **Delete** lists the selected files by folder. **Remove from queue** keeps the files. Checking the disk option permanently deletes them. Skipping confirmation only removes queue entries. |
+| Recover after an error | Select the failed file and click **Retry**. **Force Redownload** lists files to delete separately from files to keep. If the existing file belongs to another download or ownership is unknown, the new download can use a numbered name. |
+| Remove entries | **Clear Done** removes completed, extracted and cancelled entries while keeping files. Pause or cancel active work and wait for it to stop before deleting. **Delete** lists the selected files by folder. **Remove from queue** keeps the files. The disk option permanently deletes only the files or progress records listed in the **Disk option** column. **Queue only** leaves existing files alone. If the files change during review, check the selection again. Skipping confirmation only removes queue entries. |
 | Change the order | Drag rows, or click a column heading to sort and click again to reverse it. |
 | Find the files | Right-click and choose **Open Folder**. |
 | Copy a link | After a download starts, right-click and choose **Copy Direct Link**. **Copy Links** copies every resolved URL in the queue. These links can expire or grant temporary access. Keep them private. |
+
+Older progress files can still resume. The app leaves a checkpoint on disk when it cannot verify that the checkpoint belongs to the selected download.
 
 ### Manage Queue
 

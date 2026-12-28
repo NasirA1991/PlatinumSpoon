@@ -629,7 +629,7 @@ import linkfiles
 import user_stats
 from extraction import list_archive, is_extracted, run_with_progress, ExtractionCancelled
 from transfer import (
-    reserve_destination, diagnostic_text, redact_sensitive_text,
+    reserve_destination, removal_plan, diagnostic_text, redact_sensitive_text,
     response_plan, check_size,
 )
 from segmented import (
@@ -1519,6 +1519,7 @@ class RemovalDialog(QDialog):
     def __init__(self, tasks, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Remove downloads")
+        self.reviewed = {task: removal_plan(task) for task in tasks}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(10)
@@ -1527,7 +1528,7 @@ class RemovalDialog(QDialog):
         layout.addWidget(QLabel(f"Remove {subject} from the queue?"))
 
         self.files = tree = QTreeWidget()
-        tree.setHeaderLabels(["File name", "Status", "Downloaded"])
+        tree.setHeaderLabels(["File name", "Status", "Downloaded", "Disk option"])
         tree.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         tree.setRootIsDecorated(False)
@@ -1535,7 +1536,7 @@ class RemovalDialog(QDialog):
         tree.setIndentation(12)
         tree.header().setStretchLastSection(False)
         tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for col in (1, 2):
+        for col in (1, 2, 3):
             tree.header().setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         folders = {}
         for task in tasks:
@@ -1547,14 +1548,25 @@ class RemovalDialog(QDialog):
                 font = group.font(0)
                 font.setBold(True)
                 group.setFont(0, font)
+            plan = self.reviewed[task]
+            if plan.owns_output:
+                action = "File + progress" if plan.owns_checkpoint else "File"
+            elif plan.owns_checkpoint:
+                action = "Progress only"
+            else:
+                action = "Queue only"
             row = QTreeWidgetItem(folders[directory], [
-                name, task.status, format_byte_total(task.downloaded_bytes)])
+                name, task.status, format_byte_total(task.downloaded_bytes), action])
             row.setToolTip(0, "<qt>" + html.escape(task.filepath) + "</qt>")
             row.setTextAlignment(2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         tree.expandAll()
         layout.addWidget(tree)
 
-        self.disk = QCheckBox("Also permanently delete the files from disk")
+        self.disk = QCheckBox("Also permanently delete the listed download files and progress")
+        if not any(plan.targets for plan in self.reviewed.values()):
+            self.disk.setChecked(False)
+            self.disk.setDisabled(True)
+            self.disk.setText("Queue only. No files could be confirmed as belonging to these downloads.")
         self.skip = QCheckBox("Skip this prompt for queue removal only")
         layout.addWidget(self.disk)
         layout.addWidget(self.skip)
@@ -1569,7 +1581,7 @@ class RemovalDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.disk.toggled.connect(self._update_action)
-        self.resize(740, 210 + min(10, count + len(folders)) * 30)
+        self.resize(840, 210 + min(10, count + len(folders)) * 30)
 
     def _update_action(self, delete):
         self.skip.setChecked(False)
@@ -4598,12 +4610,19 @@ class MainWindow(QMainWindow):
         if not tasks_to_redownload:
             QMessageBox.information(self, "Busy", "Pause active transfers before restarting.")
             return
-        paths = [p for t in tasks_to_redownload for p in (t.filepath, segment_state_path(t.filepath))
-                 if os.path.lexists(p)]
-        if paths:
+        reviewed = {t: removal_plan(t) for t in tasks_to_redownload}
+        paths = [path for plan in reviewed.values() for path, _ in plan.targets]
+        kept = [path for plan in reviewed.values()
+                for path in (plan.path, segment_state_path(plan.path))
+                if path not in paths and os.path.lexists(path)]
+        if paths or kept:
+            message = "Restart the selected downloads?"
+            if paths:
+                message += "\n\nPermanently delete these download files:\n" + "\n".join(paths)
+            if kept:
+                message += "\n\nKeep these existing files and use a new name if needed:\n" + "\n".join(kept)
             reply = QMessageBox.warning(
-                self, "Confirm Force Redownload",
-                "Permanently delete these files and restart?\n\n" + "\n".join(paths),
+                self, "Confirm Force Redownload", message,
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No)
             if reply != QMessageBox.StandardButton.Yes:
@@ -4613,23 +4632,18 @@ class MainWindow(QMainWindow):
         skipped = 0
         failed = 0
 
-        for task in tasks_to_redownload:
-            if (task.uid in self.workers or task.status in active_statuses or
-                    self._shared_destination(task) or any(
-                        os.path.lexists(p) and p not in paths
-                        for p in (task.filepath, segment_state_path(task.filepath)))):
+        live = set(self.tasks)
+        for task, plan in reviewed.items():
+            if (task not in live or task.uid in self.workers or task.status in active_statuses
+                    or self._shared_destination(task) or removal_plan(task) != plan):
                 skipped += 1
                 continue
-
             try:
-                if os.path.exists(task.filepath):
-                    os.remove(task.filepath)
-                if os.path.exists(segment_state_path(task.filepath)):
-                    os.remove(segment_state_path(task.filepath))
-            except Exception as e:
+                plan.remove(task)
+            except OSError as e:
                 failed += 1
                 task.status = "Error"
-                task.error_message = f"Could not delete existing file before redownload. {format_error_message(e)}"
+                task.error_message = f"Could not restart download. {format_error_message(e)}"
                 continue
 
             self.restart_download(task)
@@ -4639,7 +4653,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self,
                 "Force Redownload",
-                f"Queued: {redownloaded}\nSkipped active tasks: {skipped}\nFailed: {failed}"
+                f"Queued: {redownloaded}\nSkipped busy or changed tasks: {skipped}\nFailed: {failed}"
             )
 
     def delete_selected(self):
@@ -4653,16 +4667,18 @@ class MainWindow(QMainWindow):
         delete_files = False
         
         if not self.settings.get("skip_delete_confirmation", False):
-            reviewed = [t.filepath for t in tasks_to_delete]
             dialog = RemovalDialog(tasks_to_delete, self)
+            reviewed = dialog.reviewed
             accepted = dialog.exec() == QDialog.DialogCode.Accepted
             dialog.deleteLater()
             if not accepted:
                 return
-            if reviewed != [t.filepath for t in tasks_to_delete] or not set(tasks_to_delete).issubset(self.tasks):
+            # Qt can run the scheduler and finish transfers during the modal dialog.
+            if (not set(reviewed).issubset(self.tasks) or
+                    any(removal_plan(task) != plan for task, plan in reviewed.items())):
                 QMessageBox.warning(self, "Queue changed", "Review the selection again. Nothing was removed.")
                 return
-            delete_files = dialog.disk.isChecked()
+            delete_files = dialog.disk.isEnabled() and dialog.disk.isChecked()
             if not delete_files and dialog.skip.isChecked():
                 self.settings["skip_delete_confirmation"] = True
                 save_settings(self.settings)
@@ -4672,22 +4688,16 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Busy", "A selected file is in use. No tasks were deleted.")
             return
 
-        # Proceed with deletion
+        failed = 0
         for task in tasks_to_delete:
-            # 1. Cancel the task if it's active
+            if delete_files:
+                try:
+                    reviewed[task].remove(task)
+                except OSError:
+                    failed += 1
+                    continue
             task.cancel_flag = True
             task.status = "Cancelled"
-
-            # 2. Delete the physical file if requested
-            if delete_files and os.path.exists(task.filepath):
-                try:
-                    os.remove(task.filepath)
-                    if os.path.exists(segment_state_path(task.filepath)):
-                        os.remove(segment_state_path(task.filepath))
-                except Exception as e:
-                    logging.error("Failed to delete %s: %s", task.filepath, e)
-
-            # 3. Remove from UI tree
             if task.tree_item:
                 parent = task.tree_item.parent()
                 if parent:
@@ -4703,7 +4713,10 @@ class MainWindow(QMainWindow):
 
         self.apply_queue_filter()
         self.trigger_history_save()
-                
+        if failed:
+            QMessageBox.warning(self, "Delete", f"Could not safely remove files for {failed} "
+                                "download(s). They remain in the queue.")
+
     def clear_finished(self):
         to_remove = [t for t in self.tasks if t.uid not in self.workers and t.status in ("Completed", "Extracted", "Cancelled", "Extract Cancelled")]
         
@@ -5545,18 +5558,10 @@ class MainWindow(QMainWindow):
                     self.trigger_history_save()
                     return
                 if server_total and initial_size > server_total:
-                    # The partial file is larger than the whole file: it is
-                    # corrupt (duplicate bytes). Remove it so the next try is clean.
-                    try:
-                        os.remove(task.filepath)
-                    except OSError:
-                        pass
-                    task.downloaded_bytes = 0
-                    task.progress = 0.0
                     self._update_download_failed(
                         task, IOError(
                             f"The partial file was {initial_size} bytes but the server file "
-                            f"is {server_total} bytes; it was removed. Retry the download."))
+                            f"is {server_total} bytes. File kept. Review it before using Force Redownload."))
                 else:
                     self._update_download_failed(
                         task, IOError(f"Server rejected the resume range (HTTP 416); "
@@ -5829,15 +5834,9 @@ class MainWindow(QMainWindow):
                         self.trigger_history_save()
                         return
                     if server_total and initial_size > server_total:
-                        try:
-                            os.remove(task.filepath)
-                        except OSError:
-                            pass
-                        task.downloaded_bytes = 0
-                        task.progress = 0.0
                         raise IOError(
                             f"The partial file was {initial_size} bytes but the server file "
-                            f"is {server_total} bytes; it was removed. Retry the download.")
+                            f"is {server_total} bytes. File kept. Review it before using Force Redownload.")
                 if r.status_code not in (200, 206):
                     if r.status_code in (403, 503):
                         logging.error(

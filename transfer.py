@@ -1,5 +1,8 @@
 """File ownership and transfer checks shared by desktop and CLI downloads."""
+from dataclasses import dataclass
+import json
 import os
+import stat
 import re
 import threading
 
@@ -11,6 +14,71 @@ _destination_lock = threading.Lock()
 def file_identity(path):
     stat = os.stat(path, follow_symlinks=False)
     return [stat.st_dev, stat.st_ino]
+
+
+def file_stamp(path):
+    """Identify a regular file without following a final symlink."""
+    try:
+        info = os.stat(path, follow_symlinks=False)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _owned_checkpoint(path, stamp, owner):
+    if not stamp or not stamp[1] or stamp[2] > 1024 * 1024:
+        return False
+    try:
+        with open(path, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (info.st_dev, info.st_ino) != stamp[:2]:
+                return False
+            data = json.loads(stream.read(stamp[2]))
+        return (isinstance(data, dict) and data.get("output_id") == owner
+                and data.get("checkpoint_id") == list(stamp[:2]))
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
+@dataclass(frozen=True)
+class RemovalPlan:
+    """A review snapshot. A proposed filename alone grants no ownership."""
+    path: str
+    output: tuple | None
+    checkpoint: tuple | None
+    owns_output: bool
+    owns_checkpoint: bool
+
+    @property
+    def targets(self):
+        files = []
+        if self.owns_output:
+            files.append((self.path, self.output))
+        if self.owns_checkpoint:
+            files.append((state_path(self.path), self.checkpoint))
+        return files
+
+    def remove(self, task):
+        with _destination_lock:
+            if removal_plan(task) != self:
+                raise OSError("Download files changed. Review them again.")
+            for path, stamp in self.targets:
+                if file_stamp(path) != stamp:
+                    raise OSError("Download files changed. Review them again.")
+                os.remove(path)
+
+
+def removal_plan(task):
+    path = task.filepath
+    output = file_stamp(path)
+    checkpoint = file_stamp(state_path(path))
+    owner = task.output_id
+    owned = bool(output and output[1] and list(output[:2]) == owner)
+    state_owned = bool(task.segmented and owner and
+                       _owned_checkpoint(state_path(path), checkpoint, owner))
+    return RemovalPlan(path, output, checkpoint, owned, state_owned)
 
 
 def reserve_destination(task):

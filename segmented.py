@@ -196,6 +196,11 @@ class SegmentedDownload:
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(self.path)))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
+                # Optional ownership metadata for cleanup. Legacy checkpoints
+                # still resume, but their filenames alone cannot authorize deletion.
+                checkpoint = os.fstat(f.fileno())
+                data["output_id"] = self._output_id
+                data["checkpoint_id"] = [checkpoint.st_dev, checkpoint.st_ino]
                 json.dump(data, f)
                 f.flush()
                 os.fsync(f.fileno())
@@ -314,6 +319,8 @@ class SegmentedDownload:
         # Sparse also for a partial file a single-connection run left behind.
         with open(self.path, "r+b" if os.path.exists(self.path) else "wb") as f:
             _make_sparse(f)
+            opened = os.fstat(f.fileno())
+            self._output_id = [opened.st_dev, opened.st_ino]
         if not any(s.remaining for s in self.segments):
             return self._finish()
 
