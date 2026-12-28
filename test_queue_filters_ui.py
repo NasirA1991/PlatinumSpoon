@@ -66,6 +66,48 @@ def test_tutorial_opens_only_from_help():
             win.deleteLater()
 
 
+def test_download_location_and_folder_action():
+    with patch.object(app.QStandardPaths, "writableLocation", return_value=_home.name), \
+            patch.object(app, "get_settings_path", return_value=os.path.join(_home.name, "fresh.json")):
+        assert app.load_settings()["default_save_dir"] == _home.name
+        assert app.download_directory("") == _home.name
+        chosen = os.path.join(_home.name, "chosen")
+        assert app.download_directory(chosen) == chosen
+
+    win = window()
+    checked = add_task(win, "a.zip", "one", "Completed")
+    clicked = add_task(win, "b.zip", "two", "Completed")
+    checked.tree_item.setCheckState(1, Qt.CheckState.Checked)
+    win.tree.expandAll()
+    win.show()
+    qt.processEvents()
+    def trigger(menu, *args):
+        next(action for action in menu.actions() if action.text() == "Open Folder").trigger()
+    with patch.object(app.QMenu, "exec", trigger), patch.object(win, "open_selected_folder") as opened:
+        win.show_tree_context_menu(win.tree.visualItemRect(clicked.tree_item).center())
+        opened.assert_called_once_with(clicked.save_dir)
+    win.hide()
+    win.deleteLater()
+
+
+def test_linux_folder_service_and_fallback():
+    win = window()
+    with tempfile.TemporaryDirectory(prefix="batch #") as folder, \
+            patch.object(app.sys, "platform", "linux"), \
+            patch.object(app.shutil, "which", return_value="/usr/bin/busctl"), \
+            patch.object(app, "QProcess") as process, \
+            patch.object(app.QDesktopServices, "openUrl", return_value=True) as fallback:
+        win.open_selected_folder(folder)
+        proc = process.return_value
+        args = proc.start.call_args.args[1]
+        assert args[-5:-2] == ["ShowFolders", "ass", "1"]
+        assert "%20%23" in args[-2] and app.QUrl(args[-2]).toLocalFile() == folder
+        fallback.assert_not_called()
+        proc.finished.connect.call_args.args[0](1, None)
+        fallback.assert_called_once_with(app.QUrl.fromLocalFile(folder))
+    win.deleteLater()
+
+
 def add_task(win, name, folder, status, link=None):
     task = app.DownloadTask(
         link or f"https://files.example.com/{folder}/{name}",

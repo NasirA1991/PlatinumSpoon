@@ -69,7 +69,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtCore import (
     Qt, QTimer, QUrl, QEvent, QRectF, QSize, QPointF, QDate, pyqtSignal,
-    QLockFile, QByteArray, QThread,
+    QLockFile, QByteArray, QThread, QStandardPaths, QProcess, QProcessEnvironment,
 )
 from archive_checks_ui import (check_selection, snapshot, record_verification,
                                refresh_badges, report_verification)
@@ -645,17 +645,16 @@ def get_settings_path():
 def get_stats_path():
     return os.path.expanduser("~/.platinumspoon_stats.json")
 
+def download_directory(value=""):
+    if not value.strip():
+        value = (QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+                 or os.path.join(os.path.expanduser("~"), "Downloads"))
+    return os.path.abspath(os.path.expanduser(value))
+
+
 def load_settings():
-    if sys.platform == "win32":
-        default_downloads = os.path.join(os.path.expanduser("~"), "Downloads")
-        if not os.path.exists(default_downloads):
-            try:
-                os.makedirs(default_downloads, exist_ok=True)
-            except Exception:
-                default_downloads = os.path.abspath(".")
-    else:
-        default_downloads = os.path.abspath(".")
-        
+    default_downloads = download_directory()
+
     default_settings = {
         "theme": "Dark",
         "default_save_dir": default_downloads,
@@ -2597,7 +2596,11 @@ class MainWindow(QMainWindow):
         menu.addAction("Check Archive Parts", lambda: check_selection(self, verify=False))
         menu.addAction("Verify Integrity", lambda: check_selection(self, verify=True))
         menu.addAction("Extract Now", self.manual_extract_selected)
-        menu.addAction("Open Folder", self.open_selected_folder)
+        # Opening a folder is specific to the clicked row, even if another
+        # batch has checked files for a bulk operation.
+        batch = (item.parent() or item) if item else None
+        directory = batch.data(0, BATCH_PATH_ROLE) if batch else None
+        menu.addAction("Open Folder", lambda: self.open_selected_folder(directory))
         if any(t.is_update and t.status == "Completed" for t in self.get_selected_tasks()):
             menu.addAction("Install Update", self.install_selected_update)
         menu.addSeparator()
@@ -2975,26 +2978,52 @@ class MainWindow(QMainWindow):
         batch_item.setExpanded(True)
         return batch_item
 
-    def open_selected_folder(self):
-        tasks = self.get_selected_tasks()
-        if not tasks:
-            return
-            
-        # Open the folder of the first selected task
-        folder_path = tasks[0].save_dir
-        if not os.path.exists(folder_path):
+    def open_selected_folder(self, folder_path=None):
+        if not folder_path:
+            tasks = self.get_selected_tasks()
+            if not tasks:
+                return
+            folder_path = tasks[0].save_dir
+        folder_path = os.path.abspath(folder_path)
+        if not os.path.isdir(folder_path):
             QMessageBox.information(self, "Folder Not Found", f"The folder does not exist yet:\n{folder_path}")
             return
-            
-        try:
-            if sys.platform == 'win32':
-                os.startfile(folder_path)
-            elif sys.platform == 'darwin':
-                subprocess.Popen(['open', folder_path])
+
+        url = QUrl.fromLocalFile(folder_path)
+        def open_default():
+            if not QDesktopServices.openUrl(url):
+                QMessageBox.warning(self, "Open Folder", f"Could not open folder:\n{folder_path}")
+
+        # Ask the desktop session to open the directory with its own settings.
+        # A file manager spawned by a packaged app can inherit its Qt theme.
+        busctl = shutil.which("busctl") if sys.platform.startswith("linux") else None
+        if not busctl:
+            open_default()
+            return
+        proc = QProcess(self)
+        env = QProcessEnvironment.systemEnvironment()
+        if getattr(sys, "frozen", False):
+            if env.contains("LD_LIBRARY_PATH_ORIG"):
+                env.insert("LD_LIBRARY_PATH", env.value("LD_LIBRARY_PATH_ORIG"))
             else:
-                subprocess.Popen(['xdg-open', folder_path])
-        except Exception as e:
-            QMessageBox.critical(self, "Error", f"Could not open folder:\n{e}")
+                env.remove("LD_LIBRARY_PATH")
+        proc.setProcessEnvironment(env)
+
+        def finished(code, status):
+            proc.deleteLater()
+            if code or status != QProcess.ExitStatus.NormalExit:
+                open_default()
+
+        def failed(error):
+            if error == QProcess.ProcessError.FailedToStart:
+                proc.deleteLater()
+                open_default()
+
+        proc.finished.connect(finished)
+        proc.errorOccurred.connect(failed)
+        proc.start(busctl, ["--user", "--timeout=3s", "call", "org.freedesktop.FileManager1",
+                            "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
+                            "ShowFolders", "ass", "1", bytes(url.toEncoded()).decode("ascii"), ""])
 
     def trigger_history_save(self):
         QMetaObject.invokeMethod(self._history_save_timer, "start", Qt.ConnectionType.QueuedConnection, Q_ARG(int, 500))
@@ -3172,7 +3201,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Import Links", "\n".join(errors) or "No links found.")
             return
 
-        save_dir = os.path.abspath(self.dir_input.text())
+        save_dir = download_directory(self.dir_input.text())
         existing = {t.link for t in self.tasks}
 
         def folder_for(name, urls):
@@ -3529,7 +3558,7 @@ class MainWindow(QMainWindow):
     def _make_update_task(self, version, download_url):
         # Download to the visible Save-To directory, like every other download,
         # so the user can find it (and it persists for an install-on-next-open).
-        base_dir = os.path.abspath(self.dir_input.text())
+        base_dir = download_directory(self.dir_input.text())
         task = DownloadTask(download_url, base_dir, f"PlatinumSpoon Update {version}")
         task.is_update = True
         task.update_version = version
@@ -4119,7 +4148,7 @@ class MainWindow(QMainWindow):
         if not links:
             return
             
-        save_dir = os.path.abspath(self.dir_input.text())
+        save_dir = download_directory(self.dir_input.text())
         
         sources = []
         for link in dict.fromkeys(links):

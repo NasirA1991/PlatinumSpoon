@@ -31,7 +31,7 @@ flatpak run io.github.NasirA1991.PlatinumSpoon
 
 ## Add links
 
-Set **Save To** first. Each batch gets a subfolder there. For example, choosing `Downloads` and naming the batch `Holiday photos` saves the files in `Downloads/Holiday photos`. PlatinumSpoon groups files by their full destination folder. If a filename is already taken, the new download gets a number such as `photo (1).zip`. For multipart archives, use an empty folder so the names stay together.
+New profiles use your system Downloads folder. Change **Save To** to choose another location. Each batch gets a subfolder there. For example, choosing `Downloads` and naming the batch `Holiday photos` saves the files in `Downloads/Holiday photos`. PlatinumSpoon groups files by their full destination folder. If a filename is already taken, the new download gets a number such as `photo (1).zip`. For multipart archives, use an empty folder so the names stay together.
 
 | What you have | What to do |
 | --- | --- |
