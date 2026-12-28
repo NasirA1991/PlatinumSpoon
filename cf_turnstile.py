@@ -14,7 +14,8 @@ import browser_health
 import nodriver
 import nodriver.cdp as cdp
 
-from host_providers.browser_adapter import (ProviderFlowBrowser,
+from host_providers.browser_adapter import (CancellableFlow, ProviderFlowBrowser,
+                                            is_transient_browser_error as _is_transient_browser_error,
                                             UnexpectedNavigationOrigin,
                                             scope_cookies)
 from host_providers.registry import host_matches
@@ -186,26 +187,6 @@ class _BrowserPageSession:
     async def cookies_for(self, destination_url):
         raw_cookies = await self._solver._browser.cookies.get_all()
         return scope_cookies(raw_cookies, destination_url)
-
-
-_TRANSIENT_BROWSER_ERROR_MARKERS = (
-    "no close frame received or sent",
-    "event loop is closed",
-    "target closed",
-    "browser closed",
-    "connection closed",
-    "websocket",
-    "web socket",
-    "session closed",
-    "tab crashed",
-    "failed to connect to browser",
-)
-
-
-def _is_transient_browser_error(exc):
-    """True for browser/CDP disconnects where a fresh browser can retry."""
-    text = str(exc).casefold()
-    return any(marker in text for marker in _TRANSIENT_BROWSER_ERROR_MARKERS)
 
 
 def _browser_candidates():
@@ -592,42 +573,64 @@ class TurnstileSolver(ProviderFlowBrowser):
     async def _resolve_provider_flow_async(self, link, flow, notify,
                                            expected_domains):
         async with self._browser_lock:
-            self._notify, self._revealed = notify, False
+            # Time spent waiting for another task does not use this budget.
+            budget = self.TOKEN_TIMEOUT * self.MAX_ATTEMPTS + self.USER_SOLVE_TIME + 120
+            return await asyncio.wait_for(
+                self._run_locked_flow(link, flow, notify, expected_domains), budget)
+
+    async def _run_locked_flow(self, link, flow, notify, expected_domains):
+        self._notify, self._revealed = notify, False
+        try:
             await self._ensure_browser()
             session = _BrowserPageSession(self, expected_domains)
-            try:
-                direct_url = await flow(session, link)
-            finally:
-                # Never leave the window on screen (a failure closes the browser).
-                if self._revealed and self._tab is not None:
-                    try:
-                        await self._user_done(self._tab)
-                    except Exception:
-                        pass
-                self._notify, self._revealed = None, False
+            direct_url = await flow(session, link)
+        finally:
+            # Never leave the window on screen (a failure closes the browser).
+            if self._revealed and self._tab is not None:
+                try:
+                    await asyncio.wait_for(self._user_done(self._tab), timeout=5)
+                except Exception:
+                    pass
+            self._notify, self._revealed = None, False
 
-            if not isinstance(direct_url, str):
-                direct_url = ""
-            session._tab = self._tab
-            user_agent = await session.user_agent()
-            cookies = await session.cookies_for(direct_url)
-            self._user_agent = user_agent
-            self._cookies = cookies
-            logger.info("TurnstileSolver: provider flow resolved")
+        if not isinstance(direct_url, str):
+            direct_url = ""
+        session._tab = self._tab
+        user_agent = await session.user_agent()
+        cookies = await session.cookies_for(direct_url)
+        self._user_agent = user_agent
+        self._cookies = cookies
+        logger.info("TurnstileSolver: provider flow resolved")
 
-            # Navigating back to about:blank cleans up the solver window visually
-            # and prevents the page from continuing to execute scripts or use RAM
-            # while waiting for the next link.
-            try:
-                if self._tab is not None:
-                    await self._tab.get("about:blank")
-            except Exception as e:
-                logger.warning(
-                    "TurnstileSolver: could not clear tab after solve (%s)",
-                    type(e).__name__)
+        # Navigating back to about:blank cleans up the solver window visually
+        # and prevents the page from continuing to execute scripts or use RAM
+        # while waiting for the next link.
+        try:
+            if self._tab is not None:
+                await asyncio.wait_for(self._tab.get("about:blank"), timeout=5)
+        except Exception as e:
+            logger.warning(
+                "TurnstileSolver: could not clear tab after solve (%s)",
+                type(e).__name__)
 
-            return {"direct_url": direct_url, "cookies": cookies,
-                    "user_agent": user_agent}
+        return {"direct_url": direct_url, "cookies": cookies,
+                "user_agent": user_agent}
+
+    async def _run_checked(self, operation, flow):
+        # Also interrupt lock waits, navigation and stalled driver calls.
+        if not isinstance(flow, CancellableFlow):
+            return await self._resolve_with_cleanup(operation)
+        flow.check_cancelled()
+        work = asyncio.create_task(self._resolve_with_cleanup(operation))
+        try:
+            while not work.done():
+                await asyncio.wait({work}, timeout=0.2)
+                flow.check_cancelled()
+            return await work
+        finally:
+            if not work.done():
+                work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
 
     def run_provider_flow(self, link, flow, notify=None, expected_domains=()):
         """Run one provider page flow under the shared browser lock/loop.
@@ -636,9 +639,9 @@ class TurnstileSolver(ProviderFlowBrowser):
         uses only the ``BrowserSession`` seam. Shared cleanup and the existing
         disconnect-only solver retry wrap every flow attempt.
         """
-        return self._submit(self._resolve_with_cleanup(
+        return self._submit(self._run_checked(
             lambda: self._resolve_provider_flow_async(
-                link, flow, notify, tuple(expected_domains))))
+                link, flow, notify, tuple(expected_domains)), flow))
 
     def get_direct_link(self, link, notify=None):
         """Compatibility wrapper for older callers.

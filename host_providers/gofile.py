@@ -18,18 +18,18 @@ import re
 import time
 import urllib.parse
 
-from .browser_adapter import (ProviderFlowBrowser, resolve_with_browser,
+from .browser_adapter import (PageWait, CancellableFlow, ProviderFlowBrowser, resolve_with_browser,
                               translate_browser_exception)
 from .types import (FileUnavailable, ProviderError, ResolutionKind,
                     TransferMode, TransientProviderError, UnsupportedLink)
 
 _API_BASE = "https://api.gofile.io"
-_READY_TIMEOUT = 30.0
 _POLL_SECONDS = 0.5
 _CODE_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 
 _PAGE_READY_JS = """
 JSON.stringify({
+  challenge: !!document.querySelector('iframe[src*="challenges.cloudflare.com"], #challenge-form'),
   token: /(?:^|;\\s*)accountToken=/.test(document.cookie || ''),
   signer: typeof window.generateWT === 'function'
 })
@@ -193,18 +193,19 @@ async def _open_share(session, link, check):
     check()
     await session.open(link)
 
-    deadline = time.monotonic() + _READY_TIMEOUT
-    while True:
-        check()
-        if session.stop_requested:
-            raise RuntimeError("Solver stopped while waiting for Gofile.")
-        state = _json_object(await session.evaluate(_PAGE_READY_JS, timeout=5))
-        if state.get("token") is True and state.get("signer") is True:
-            break
-        if time.monotonic() >= deadline:
-            raise TransientProviderError(
-                "Gofile's page did not finish loading. Try again.")
-        await asyncio.sleep(_POLL_SECONDS)
+    wait = PageWait(session, "Gofile")
+    try:
+        while True:
+            check()
+            if session.stop_requested:
+                raise RuntimeError("Solver stopped while waiting for Gofile.")
+            state = _json_object(await session.evaluate(_PAGE_READY_JS, timeout=5))
+            if state.get("token") is True and state.get("signer") is True:
+                break
+            await wait.pending(state.get("challenge"))
+            await asyncio.sleep(_POLL_SECONDS)
+    finally:
+        await wait.close()
 
 
 @dataclass(frozen=True)
@@ -367,7 +368,9 @@ class GofileProvider:
             return ""
 
         try:
-            browser.run_provider_flow(base, collect, expected_domains=self.domains)
+            browser.run_provider_flow(
+                base, CancellableFlow(collect, context.check_cancelled),
+                expected_domains=self.domains)
         except ProviderError:
             raise
         except Exception as exc:

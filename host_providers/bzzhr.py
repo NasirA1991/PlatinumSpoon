@@ -10,8 +10,8 @@ import json
 import logging
 import urllib.parse
 
-from .browser_adapter import (UnexpectedNavigationOrigin, resolve_with_browser)
-from .types import ResolutionKind, TransferMode
+from .browser_adapter import (UnexpectedNavigationOrigin, check_probe_error, resolve_with_browser)
+from .types import ResolutionKind, TransferMode, TransientProviderError
 
 logger = logging.getLogger(__name__)
 
@@ -63,15 +63,24 @@ async def resolve_bzzhr(session, link):
     loop = asyncio.get_running_loop()
     start = loop.time()
     challenge_since = None
+    failures = 0
+    deadline = start + 60 + challenge_timeout
     href = None
     while href is None:
         if session.stop_requested:
             raise RuntimeError("Solver stopped while waiting for the bzzhr.to page.")
         await asyncio.sleep(1)
         now = loop.time()
+        if now >= deadline:
+            raise TransientProviderError("BZZHR stopped responding. Try again.")
         try:
-            state = json.loads(await session.evaluate(_BZZHR_STATE_JS)) or {}
-        except Exception:
+            state = json.loads(await session.evaluate(_BZZHR_STATE_JS, timeout=5)) or {}
+            failures = 0
+        except Exception as exc:
+            check_probe_error(exc)
+            failures += 1
+            if failures >= 5:
+                raise TransientProviderError("BZZHR stopped responding. Try again.") from None
             continue  # mid-navigation (the challenge reloads the page)
         if state.get("href"):
             href = state["href"]
@@ -111,7 +120,7 @@ async def resolve_bzzhr(session, link):
         "(async () => { const r = await fetch(" + json.dumps(href) + ", {headers: "
         "{'HX-Request': 'true', 'HX-Current-URL': location.href}, redirect: 'manual'});"
         " return JSON.stringify({status: r.status, hx: r.headers.get('HX-Redirect')}); })()",
-        await_promise=True,
+        await_promise=True, timeout=30,
     )
     result = json.loads(raw) if isinstance(raw, str) else (raw or {})
     if not result.get("hx"):

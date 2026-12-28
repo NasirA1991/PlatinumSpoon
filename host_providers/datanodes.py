@@ -9,7 +9,7 @@ import asyncio
 import json
 import logging
 
-from .browser_adapter import resolve_with_browser
+from .browser_adapter import check_probe_error, resolve_with_browser
 from .types import ProviderTimeout, ResolutionKind, TransferMode
 
 logger = logging.getLogger(__name__)
@@ -124,7 +124,8 @@ async def resolve_datanodes(session, link):
             if not isinstance(state, dict):
                 raise ValueError("No page state")
             failures = 0
-        except Exception:
+        except Exception as exc:
+            check_probe_error(exc)
             # A form navigation briefly invalidates the page. A dead tab must
             # not hold the shared browser lock indefinitely.
             if direct_url:

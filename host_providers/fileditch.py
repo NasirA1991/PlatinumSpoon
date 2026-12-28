@@ -17,7 +17,7 @@ import re
 import time
 import urllib.parse
 
-from .browser_adapter import UnexpectedNavigationOrigin, resolve_with_browser
+from .browser_adapter import PageWait, UnexpectedNavigationOrigin, resolve_with_browser
 from .types import (FileUnavailable, ResolutionKind, TransferMode,
                     TransientProviderError)
 
@@ -30,7 +30,6 @@ _DOMAINS = (
     "fileditchvids.st",
     "fileditchvids.me",
 )
-_CHALLENGE_TIMEOUT = 60.0
 _POLL_SECONDS = 0.5
 _UNREACHABLE_MARKERS = (
     "file unreachable",
@@ -44,6 +43,7 @@ _TOKEN_URL_RE = re.compile(
 )
 _PAGE_STATE_JS = """
 JSON.stringify({
+  challenge: !!document.querySelector('iframe[src*="challenges.cloudflare.com"], #challenge-form'),
   href: location.href,
   text: (document.body ? document.body.innerText : '').slice(0, 2000),
   html: (document.documentElement ? document.documentElement.outerHTML : '')
@@ -175,36 +175,37 @@ async def resolve_fileditch(session, link):
                 "FileDitch redirected this link to another site. The file may "
                 "have been removed or protected by a hotlink rule.") from None
 
-    deadline = time.monotonic() + _CHALLENGE_TIMEOUT
-    next_click = 0.0
-    while True:
-        if session.stop_requested:
-            raise RuntimeError("Solver stopped while waiting for FileDitch.")
-        state = _json_object(await session.evaluate(_PAGE_STATE_JS, timeout=10))
-        page_url = state.get("href") if isinstance(state.get("href"), str) else link
-        if not _is_file_page_url(page_url):
-            raise FileUnavailable(
-                "FileDitch redirected this link to another site. The file may "
-                "have been removed or protected by a hotlink rule.")
-        text = state.get("text") if isinstance(state.get("text"), str) else ""
-        if _is_unreachable(text):
-            raise FileUnavailable(
-                "This FileDitch file is unavailable. It may have been removed.")
-        page_html = state.get("html") if isinstance(state.get("html"), str) else ""
-        direct = extract_signed_url(page_html, page_url)
-        if direct:
-            logger.info("FileDitch: resolved signed download link")
-            return direct
-        # The page only requests its signed URL when its Download button is
-        # clicked. Only click while the anchor has no href, so a populated
-        # link can never start a browser download.
-        if time.monotonic() >= next_click:
-            await session.evaluate(_CLICK_DOWNLOAD_JS, timeout=5)
-            next_click = time.monotonic() + 3.0
-        if time.monotonic() >= deadline:
-            raise TransientProviderError(
-                "FileDitch's browser check did not finish. Try again.")
-        await asyncio.sleep(_POLL_SECONDS)
+    wait = PageWait(session, "FileDitch")
+    try:
+        next_click = 0.0
+        while True:
+            if session.stop_requested:
+                raise RuntimeError("Solver stopped while waiting for FileDitch.")
+            state = _json_object(await session.evaluate(_PAGE_STATE_JS, timeout=10))
+            page_url = state.get("href") if isinstance(state.get("href"), str) else link
+            if not _is_file_page_url(page_url):
+                raise FileUnavailable(
+                    "FileDitch redirected this link to another site. The file may "
+                    "have been removed or protected by a hotlink rule.")
+            text = state.get("text") if isinstance(state.get("text"), str) else ""
+            if _is_unreachable(text):
+                raise FileUnavailable(
+                    "This FileDitch file is unavailable. It may have been removed.")
+            page_html = state.get("html") if isinstance(state.get("html"), str) else ""
+            direct = extract_signed_url(page_html, page_url)
+            if direct:
+                logger.info("FileDitch: resolved signed download link")
+                return direct
+            # The page only requests its signed URL when its Download button is
+            # clicked. Only click while the anchor has no href, so a populated
+            # link can never start a browser download.
+            if not state.get("challenge") and time.monotonic() >= next_click:
+                await session.evaluate(_CLICK_DOWNLOAD_JS, timeout=5)
+                next_click = time.monotonic() + 3.0
+            await wait.pending(state.get("challenge"))
+            await asyncio.sleep(_POLL_SECONDS)
+    finally:
+        await wait.close()
 
 
 class FileDitchProvider:
