@@ -1122,7 +1122,7 @@ class WarningDialog(QDialog):
             "<tr><td><b>R</b></td><td>Retry failed downloads</td></tr>"
             "<tr><td><b>F</b></td>"
             "<td>Force Redownload deletes the existing file and starts over</td></tr>"
-            "<tr><td><b>Delete / Backspace</b></td>"
+            "<tr><td><b>Delete</b></td>"
             "<td>Remove selected tasks from the queue</td></tr>"
             "</table>"
             "<h3>Tips</h3>"
@@ -1613,9 +1613,9 @@ class FolderSelectionDialog(QDialog):
         self.part_warning.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.part_warning)
         self.part_sets = []
-        for group in analyze_filenames(QueuedFile(path, name) for _, name, _, path in rows).sets:
+        for group in analyze_filenames(QueuedFile("", name) for _, name, _, _ in rows).sets:
             if group.numbers_present:
-                parts = {(group.folder, volume.filename) for volume in group.volumes}
+                parts = {volume.filename for volume in group.volumes}
                 self.part_sets.append((parts, group.missing_filenames))
         if skipped:
             layout.addWidget(QLabel(f"Skipped {skipped} unavailable file(s) or folder(s)."))
@@ -1679,16 +1679,18 @@ class FolderSelectionDialog(QDialog):
         amount = self._size(total) if all(r[2] is not None for r in selected) else "Size unknown"
         self.summary.setText(f"{len(selected)} of {len(self.rows)} selected · {amount}")
         self.add.setEnabled(bool(selected and self.folder.text().strip()))
-        chosen = {(path, name) for _, name, _, path in selected}
+        chosen = {name for _, name, _, _ in selected}
         warning = ""
         for parts, gaps in self.part_sets:
             if parts.isdisjoint(chosen):
                 continue
             omitted = parts - chosen
             if omitted or gaps:
-                sample = min(omitted)[1] if omitted else gaps[0]
+                sample = min(omitted) if omitted else gaps[0]
                 warning = f"Part missing from this selection ({sample}). Auto-Extract may fail."
                 break
+        if len({os.path.normcase(name) for name in chosen}) < len(selected):
+            warning = (warning + " Duplicate filenames will be numbered in the batch folder.").strip()
         self.part_warning.setText(warning)
         self.part_warning.setVisible(bool(warning))
 
@@ -2604,7 +2606,7 @@ class MainWindow(QMainWindow):
     def keyPressEvent(self, event):
         if self.queue_search_input.hasFocus() or event.modifiers() != Qt.KeyboardModifier.NoModifier:
             return super().keyPressEvent(event)
-        if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+        if event.key() == Qt.Key.Key_Delete:
             self.delete_selected()
         elif event.key() == Qt.Key.Key_F and event.modifiers() == Qt.KeyboardModifier.NoModifier:
             self.force_redownload_selected()
@@ -2643,7 +2645,7 @@ class MainWindow(QMainWindow):
             # must not trigger queue actions.
             if event.modifiers() != Qt.KeyboardModifier.NoModifier:
                 return super().eventFilter(source, event)
-            if event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+            if event.key() == Qt.Key.Key_Delete:
                 self.delete_selected()
                 return True
             if event.key() == Qt.Key.Key_F:
@@ -5176,10 +5178,30 @@ class MainWindow(QMainWindow):
                     to_extract.pop(name)
 
         for directory, all_folder_tasks in to_extract.items():
-            self.extracted_folders.add(directory)
+            # Modal confirmations can let another extraction start or the batch change.
+            if ([t for t in self.tasks if t.save_dir == directory] != all_folder_tasks
+                    or any(t.uid in self.workers or t.status == "Extracting..." or
+                           (t.status != "Completed" and not t.status.startswith("Extract"))
+                           for t in all_folder_tasks)):
+                continue
+            self._start_extraction(all_folder_tasks, force=True)
 
-            # An explicit "Extract Now" always extracts, even over existing files.
-            threading.Thread(target=self.extract_folder, args=(all_folder_tasks, True), daemon=True).start()
+    def _start_extraction(self, tasks, force=False):
+        # Reserve the batch on the GUI thread before the worker is scheduled.
+        directory = tasks[0].save_dir
+        previous = [(t.status, t.cancel_flag) for t in tasks]
+        self.extracted_folders.add(directory)
+        for task in tasks:
+            task.status = "Extracting..."
+            task.cancel_flag = False
+        try:
+            args = (tasks, True) if force else (tasks,)
+            threading.Thread(target=self.extract_folder, args=args, daemon=True).start()
+        except Exception:
+            for task, (status, cancelled) in zip(tasks, previous):
+                task.status, task.cancel_flag = status, cancelled
+            self.extracted_folders.discard(directory)
+            raise
 
     def check_extraction(self):
         # Group tasks by folder
@@ -5217,7 +5239,7 @@ class MainWindow(QMainWindow):
                 self.extracted_folders.add(directory)
                 if not self._archive_volumes(tasks_in_folder):
                     continue
-                threading.Thread(target=self.extract_folder, args=(tasks_in_folder,), daemon=True).start()
+                self._start_extraction(tasks_in_folder)
 
     @staticmethod
     def _archive_volumes(tasks):
@@ -5368,7 +5390,6 @@ class MainWindow(QMainWindow):
         for t in tasks_in_folder:
             t.status = "Extracting..."
             t.extract_progress = None
-            t.cancel_flag = False
 
         # Cancel (or Delete) on any task of the folder stops its extraction.
         def should_stop():

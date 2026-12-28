@@ -99,6 +99,18 @@ def test_partial_folder_and_cancellation():
         raise AssertionError("continued listing after cancellation")
 
 
+def test_picker_checks_final_batch_names():
+    rows = [(str(i), f"set.part{i:02}.rar", 1024, "Sub/" if i == 3 else "")
+            for i in (1, 2, 3)]
+    dialog = app.FolderSelectionDialog(rows + [("4", rows[0][1], 1024, "Sub/")], "Batch", 0, None)
+    assert "Duplicate" in dialog.part_warning.text()
+    dialog.files.topLevelItem(3).setCheckState(0, app.Qt.CheckState.Unchecked)
+    assert not dialog.part_warning.text()
+    dialog.files.topLevelItem(1).setCheckState(0, app.Qt.CheckState.Unchecked)
+    assert "part02" in dialog.part_warning.text()
+    dialog.deleteLater()
+
+
 def test_picker_batch_history_and_extraction():
     win = app.MainWindow()
     for timer in (win.timer, win.sched_timer, win.manager_timer):

@@ -439,6 +439,11 @@ def test_batch_extraction_requires_consent_for_hidden_rows():
         worker.assert_called_once_with(target=win.extract_folder, args=([first, second], True),
                                        daemon=True)
         worker.return_value.start.assert_called_once()
+        assert first.status == second.status == "Extracting..."
+        with patch.object(app.QMessageBox, "information"):
+            win.manual_extract_selected()
+        worker.return_value.start.assert_called_once()
+        first.status = second.status = "Extracted"
         win.reset_queue_filters()
         assert win.tree.dragEnabled()
         ask.reset_mock()
@@ -458,6 +463,7 @@ def test_modified_delete_and_search_editing_leave_queue_alone():
         for key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
             QTest.keyClick(win.tree, key, Qt.KeyboardModifier.ControlModifier)
         QTest.keyClick(win.tree, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
+        QTest.keyClick(win.tree, Qt.Key.Key_Backspace)
         QTest.keyClicks(win.queue_search_input, "f")
         QTest.keyClick(win.queue_search_input, Qt.Key.Key_Backspace)
         QTest.keyClick(win.queue_search_input, Qt.Key.Key_Delete)
