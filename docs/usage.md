@@ -164,6 +164,11 @@ Use **Help → Check for Updates**. Packaged builds also check GitHub automatica
 
 ## Troubleshooting
 
+**Help → Browser Health** checks local Chromium components and executable permissions.
+If the bundled browser is incomplete, PlatinumSpoon skips it and tries an available
+system browser. Click the warning for repair instructions. This check does not
+start a browser or install software.
+
 | Symptom | What to try |
 | --- | --- |
 | Nothing starts | Check the intended files and click **Start / Resume**. Adding links alone leaves them queued. |

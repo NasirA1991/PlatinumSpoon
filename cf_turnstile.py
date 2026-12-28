@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 
+import browser_health
 import nodriver
 import nodriver.cdp as cdp
 
@@ -207,21 +208,17 @@ def _is_transient_browser_error(exc):
     return any(marker in text for marker in _TRANSIENT_BROWSER_ERROR_MARKERS)
 
 
-def find_browsers():
+def _browser_candidates():
     """Return the Playwright Chromium shipped beside the application, or fall back to system browsers during dev."""
-    app_dir = (
-        os.path.dirname(os.path.abspath(sys.executable))
-        if getattr(sys, "frozen", False)
-        else os.path.dirname(os.path.abspath(__file__))
-    )
+    root = str(browser_health.bundle_root())
     exe = "chrome.exe" if sys.platform == "win32" else "chrome"
-    browser_path = os.path.join(app_dir, "playwright-chromium", exe)
+    browser_path = os.path.join(root, exe)
     found = [browser_path] if os.path.isfile(browser_path) else []
 
     # macOS ships Chromium as an .app bundle inside the app's
     # playwright-chromium folder (see packaging/macos/build-app.sh).
     if sys.platform == "darwin":
-        mac_root = os.path.join(app_dir, "playwright-chromium")
+        mac_root = root
         for candidate in sorted(glob.glob(os.path.join(mac_root, "*.app", "Contents", "MacOS", "*"))):
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK) and candidate not in found:
                 found.append(candidate)
@@ -290,6 +287,17 @@ def find_browsers():
             found.append(path)
             
     return found
+
+
+def browser_status():
+    try:
+        return browser_health.checked_browsers(_browser_candidates())
+    except OSError:
+        return [], ["unreadable browser installation"]
+
+
+def find_browsers():
+    return browser_status()[0]
 
 
 class TurnstileSolver(ProviderFlowBrowser):

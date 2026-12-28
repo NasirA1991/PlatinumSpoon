@@ -604,7 +604,8 @@ class ModernTaskDelegate(QStyledItemDelegate):
 ProgressBarDelegate = ModernTaskDelegate
 
 from curl_cffi import requests as curl_requests
-from cf_turnstile import TurnstileSolver
+from cf_turnstile import TurnstileSolver, browser_status
+from browser_health import report as browser_health_report
 from PyQt6.QtCore import QMetaObject, Q_ARG
 from update_logic import UpdateCheckerThread, extract_verified_update
 import datetime as _dt
@@ -1873,6 +1874,7 @@ class MainWindow(QMainWindow):
         self.restore_saved_window_geometry()
         self.setup_tray_icon()
         self.load_tasks_from_history()
+        self.refresh_browser_health()
         self._notified_task_status = {t.uid: t.status for t in self.tasks}
         if not stats_existed:
             # First statistics run: include completed files already in history
@@ -2163,6 +2165,7 @@ class MainWindow(QMainWindow):
         tools_menu.addAction(statistics_action)
 
         help_menu = menu_bar.addMenu("&Help")
+        help_menu.addAction("Browser Health…", lambda: self.refresh_browser_health(True))
 
         tutorial_action = QAction("&Tutorial", self)
         tutorial_action.triggered.connect(self.show_warning_dialog_manual)
@@ -2898,6 +2901,18 @@ class MainWindow(QMainWindow):
                         self.tree.setCurrentItem(item)
             self.tree.setUpdatesEnabled(True)
             self.tree.blockSignals(False)
+
+    def refresh_browser_health(self, show=False):
+        candidates, problems = browser_status()
+        needs_repair = bool(problems or not candidates)
+        if needs_repair and not hasattr(self, "browser_warning"):
+            self.browser_warning = QPushButton("Browser needs attention · Repair instructions")
+            self.browser_warning.clicked.connect(lambda: self.refresh_browser_health(True))
+            self.statusBar().addPermanentWidget(self.browser_warning)
+        if hasattr(self, "browser_warning"):
+            self.browser_warning.setVisible(needs_repair)
+        if show:
+            QMessageBox.information(self, "Browser Health", browser_health_report(candidates, problems))
 
     def manage_queue(self):
         if not self.tasks:
