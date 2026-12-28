@@ -296,9 +296,12 @@ class TurnstileSolver(ProviderFlowBrowser):
         self.show_window = show_window
         self._notify = None      # per resolution: notify(waiting_for_user: bool)
         self._revealed = False   # window currently shown for the user
-        self._profile_dir = profile_dir or os.path.join(
-            tempfile.gettempdir(), "platinumspoon_browser_profile"
-        )
+        self._temporary_profile = None
+        if not profile_dir:
+            self._temporary_profile = tempfile.TemporaryDirectory(
+                prefix="platinumspoon-browser-", ignore_cleanup_errors=True)
+            profile_dir = self._temporary_profile.name
+        self._profile_dir = profile_dir
         self._loop = None
         self._loop_thread = None
         self._browser = None
@@ -367,7 +370,10 @@ class TurnstileSolver(ProviderFlowBrowser):
     def _kill_stray_browsers(self):
         """Kill browser processes still holding this solver's profile folder
         (a failed start leaves one running, which makes the next start fail)."""
-        marker = os.path.basename(os.path.normpath(self._profile_dir))
+        # Never use a caller-supplied path as a process name pattern.
+        if self._temporary_profile is None:
+            return
+        marker = os.path.basename(self._temporary_profile.name)
         try:
             if sys.platform == "win32":
                 subprocess.run(
@@ -731,6 +737,8 @@ class TurnstileSolver(ProviderFlowBrowser):
             except Exception:
                 pass
         self._loop = None
+        if self._temporary_profile is not None:
+            self._temporary_profile.cleanup()
 
     async def _stop_browser_async(self):
         if self._browser is not None:

@@ -44,6 +44,20 @@ def test_find_browsers_picks_up_arch_brave_binary():
         assert fake_brave in browsers, browsers
 
 
+def test_browser_profiles_private_and_temporary():
+    first, second = cf_turnstile.TurnstileSolver(), cf_turnstile.TurnstileSolver()
+    assert first._profile_dir != second._profile_dir
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(first._profile_dir).st_mode) == 0o700
+    first.stop()
+    assert not os.path.exists(first._profile_dir)
+    assert os.path.isdir(second._profile_dir)
+    second.stop()
+    with tempfile.TemporaryDirectory() as custom:
+        cf_turnstile.TurnstileSolver(profile_dir=custom).stop()
+        assert os.path.isdir(custom)
+
+
 def test_no_browser_error_lists_install_options():
     solver = cf_turnstile.TurnstileSolver()
     real_find_browsers = cf_turnstile.find_browsers
