@@ -62,6 +62,12 @@ If you downloaded the source archive, extract it and open the **PlatinumSpoon-1.
 
 ![PlatinumSpoon showing grouped downloads, progress and queue controls with example data](assets/screenshot1.png)
 
+## Themes
+
+Choose **View → Themes** to switch colours without restarting. Here’s the same live status panel in each theme.
+
+![Eight PlatinumSpoon themes. Top row — Dark, Navy, Nord and Light. Bottom row — Plum, Coffee, Pine and Linen.](assets/themes.png)
+
 ## Supported hosts
 
 | File host | Domains | Browser needed? | What to expect |

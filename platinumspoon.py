@@ -78,10 +78,12 @@ from archive_verification import (Outcome, QueuedFile, VolumeInput, analyze_file
 from theme_styles import (
     DARK_THEME_QSS, LIGHT_THEME_QSS,
     NAVY_THEME_QSS, COFFEE_THEME_QSS, PLUM_THEME_QSS,
+    NORD_THEME_QSS, PINE_THEME_QSS, LINEN_THEME_QSS,
 )
 
 class LiveSpeedGraph(QWidget):
-    def __init__(self, max_points=30, parent=None):
+    def __init__(self, max_points=30, parent=None, *, speed_label=None):
+        self.speed_label = speed_label
         super().__init__(parent)
         self.history = deque([0.0] * max_points, maxlen=max_points)
         self.setFixedHeight(34)
@@ -144,14 +146,13 @@ class LiveSpeedGraph(QWidget):
         fill_path.closeSubpath()
 
         grad = QLinearGradient(0, 0, 0, h)
-        if is_dark:
-            grad.setColorAt(0.0, QColor(63, 185, 80, 75))
-            grad.setColorAt(1.0, QColor(63, 185, 80, 5))
-            line_color = QColor(63, 185, 80, 230)
-        else:
-            grad.setColorAt(0.0, QColor(26, 127, 55, 60))
-            grad.setColorAt(1.0, QColor(26, 127, 55, 5))
-            line_color = QColor(26, 127, 55, 230)
+        line_color = (self.speed_label.palette().color(QPalette.ColorRole.WindowText)
+                      if self.speed_label is not None else QColor("#3fb950" if is_dark else "#1a7f37"))
+        line_color.setAlpha(75 if is_dark else 60)
+        grad.setColorAt(0.0, line_color)
+        line_color.setAlpha(5)
+        grad.setColorAt(1.0, line_color)
+        line_color.setAlpha(230)
 
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QBrush(grad))
@@ -696,7 +697,7 @@ def save_settings(settings):
         logging.error("Failed to save settings: %s", e)
         return False
 
-AVAILABLE_THEMES = ("Dark", "Light", "Navy", "Coffee", "Plum")
+AVAILABLE_THEMES = ("Dark", "Light", "Navy", "Coffee", "Plum", "Nord", "Pine", "Linen")
 
 APP_NAME = "PlatinumSpoon"
 APP_DISPLAY_NAME = f"{APP_NAME} {CURRENT_VERSION}"
@@ -815,6 +816,27 @@ def apply_theme(app, theme_name):
         app.setStyleSheet(LIGHT_THEME_QSS)
     else:
         themed_palettes = {
+            "Nord": {
+                "window": "#2e3440", "text": "#eceff4", "base": "#272e3b",
+                "alternate": "#3b4252", "tooltip": "#434c5e",
+                "button": "#434c5e", "button_text": "#eceff4",
+                "bright": "#ef98a0", "accent": "#40628a", "link": "#88c0d0",
+                "qss": NORD_THEME_QSS,
+            },
+            "Pine": {
+                "window": "#102522", "text": "#e4f4e9", "base": "#0c1b19",
+                "alternate": "#18342f", "tooltip": "#25473f",
+                "button": "#25473f", "button_text": "#e4f4e9",
+                "bright": "#ffa99f", "accent": "#216553", "link": "#83dfbf",
+                "qss": PINE_THEME_QSS,
+            },
+            "Linen": {
+                "window": "#f4eddd", "text": "#382b24", "base": "#fffbf1",
+                "alternate": "#f4eddd", "tooltip": "#fffbf1",
+                "button": "#f4eddd", "button_text": "#463930",
+                "bright": "#a32920", "accent": "#a04628",
+                "qss": LINEN_THEME_QSS,
+            },
             "Navy": {
                 "window": "#091525", "text": "#e8f2ff", "base": "#07111f",
                 "alternate": "#12243a", "tooltip": "#142a44",
@@ -850,7 +872,7 @@ def apply_theme(app, theme_name):
         palette.setColor(QPalette.ColorRole.Button, QColor(colors["button"]))
         palette.setColor(QPalette.ColorRole.ButtonText, QColor(colors["button_text"]))
         palette.setColor(QPalette.ColorRole.BrightText, QColor(colors["bright"]))
-        palette.setColor(QPalette.ColorRole.Link, QColor(colors["accent"]))
+        palette.setColor(QPalette.ColorRole.Link, QColor(colors.get("link", colors["accent"])))
         palette.setColor(QPalette.ColorRole.Highlight, QColor(colors["accent"]))
         palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
         app.setPalette(palette)
@@ -2274,7 +2296,7 @@ class MainWindow(QMainWindow):
         right_layout.addLayout(status_header)
 
         # Samples arrive every 500 ms, so 120 points is about the last minute.
-        self.speed_graph = LiveSpeedGraph(max_points=120)
+        self.speed_graph = LiveSpeedGraph(max_points=120, speed_label=self.global_speed_label)
         self.speed_graph.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         right_layout.addWidget(self.speed_graph, stretch=1)
 

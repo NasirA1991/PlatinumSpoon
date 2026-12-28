@@ -56,7 +56,7 @@ QLabel#sectionTitle {
     font-weight: 700;
     letter-spacing: 1px;
     text-transform: uppercase;
-    color: #6e7681;
+    color: #8b949e;
 }
 
 QLabel#statValue {
@@ -1064,4 +1064,32 @@ PLUM_THEME_QSS = _recolor_qss(DARK_THEME_QSS, {
     "#1f6feb": "#9333ea", "#388bfd": "#a855f7",
     "#3fb950": "#a3d65c", "#238636": "#739b3c",
     "#2ea043": "#8fbd4d",
+})
+
+
+def _tinted_dark_theme(base, window, panel, button, border, text, muted, accent, primary, hover, speed):
+    return _recolor_qss(DARK_THEME_QSS, {
+        **dict.fromkeys(("#0a0c0f", "#101318", "#0d0f14"), base),
+        **dict.fromkeys(("#0d0f12", "#0f1115", "#14181f", "#12151a"), window),
+        **dict.fromkeys(("#14171d", "#161922", "#1c212c"), panel),
+        **dict.fromkeys(("#1c2128", "#1c222d", "#21262d"), button),
+        **dict.fromkeys(("#222731", "#2d333b", "#2d3442", "#30363d", "#444c56", "#282f38"), border),
+        **dict.fromkeys(("#c9d1d9", "#e6edf3", "#f0f6fc"), text),
+        **dict.fromkeys(("#6e7681", "#7d8590", "#8b949e"), muted),
+        "#58a6ff": accent, "#1f6feb": primary, "#388bfd": hover,
+        "#1158c7": primary, "#3fb950": speed,
+    })
+
+
+NORD_THEME_QSS = _tinted_dark_theme(
+    "#272e3b", "#2e3440", "#3b4252", "#434c5e", "#56647a",
+    "#eceff4", "#c2cfe1", "#88c0d0", "#40628a", "#496c94", "#a3be8c")
+PINE_THEME_QSS = _tinted_dark_theme(
+    "#0c1b19", "#102522", "#18342f", "#25473f", "#376156",
+    "#e4f4e9", "#aecdc0", "#83dfbf", "#216553", "#277360", "#e7c879")
+LINEN_THEME_QSS = _recolor_qss(LIGHT_THEME_QSS, {
+    "#ffffff": "#fffbf1", "#f6f8fa": "#f4eddd", "#d0d7de": "#d9cbb5",
+    "#afb8c1": "#af987f", "#24292f": "#463930", "#1f2328": "#382b24",
+    "#656d76": "#756250", "#57606a": "#705e4e", "#0969da": "#a04628",
+    "#085fc5": "#883a22", "#074794": "#77311d", "#1a7f37": "#49652f",
 })

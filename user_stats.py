@@ -176,7 +176,7 @@ def validate_settings(settings):
     flags = {"extract_after_download", "auto_retry_errors", "show_solver_browser",
              "skip_delete_confirmation", "show_warning_dialog", "start_with_windows",
              "close_to_tray", "desktop_notifications", "arrange_reversed"}
-    choices = {"theme": ("Dark", "Light", "Navy", "Coffee", "Plum"),
+    choices = {"theme": ("Dark", "Light", "Navy", "Coffee", "Plum", "Nord", "Pine", "Linen"),
                "size_unit": ("Auto", "KB", "MB", "GB", "TB"),
                "arrange_by": ("File Name", "Folder", "Status", "Progress",
                               "Speed", "ETA", "Size", "Added", "None")}
