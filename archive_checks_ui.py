@@ -7,29 +7,64 @@ import tempfile
 from PyQt6.QtCore import QThread, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QMessageBox, QPlainTextEdit,
-    QProgressDialog, QVBoxLayout,
+    QProgressDialog, QVBoxLayout, QLabel,
 )
 
 from archive_verification import Outcome, QueuedFile, VolumeInput, analyze_filenames, verify_archive_files
 from segmented import state_path
 
 
-def show_report(parent, title, lines, *, repair=False):
+def show_report(parent, title, lines, *, repair=False, summary=None):
     dialog = QDialog(parent)
     dialog.setWindowTitle(title)
     layout = QVBoxLayout(dialog)
     report = QPlainTextEdit(dialog)
     report.setReadOnly(True)
     report.setPlainText("\n\n".join(lines))
-    layout.addWidget(report)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+    if summary:
+        heading = QLabel("✓ Verification passed")
+        font = heading.font()
+        font.setBold(True)
+        font.setPointSizeF(max(12, font.pointSizeF() + 2))
+        heading.setFont(font)
+        layout.addWidget(heading)
+        message = QLabel(summary)
+        message.setWordWrap(True)
+        layout.addWidget(message)
+        report.hide()
+        toggle = buttons.addButton("Show details", QDialogButtonBox.ButtonRole.ActionRole)
+        toggle.setAutoDefault(False)
+
+        compact_size = dialog.size()
+
+        def toggle_details():
+            nonlocal compact_size
+            expand = report.isHidden()
+            if expand:
+                compact_size = dialog.size()
+            report.setVisible(expand)
+            toggle.setText("Hide details" if expand else "Show details")
+            layout.activate()
+            if expand:
+                dialog.resize(max(dialog.width(), 580), max(dialog.height(), 380))
+            else:
+                dialog.resize(compact_size)
+
+        toggle.clicked.connect(toggle_details)
+    layout.addWidget(report)
     if repair:
         button = buttons.addButton("Redownload damaged files", QDialogButtonBox.ButtonRole.ActionRole)
         button.setAutoDefault(False)
         button.clicked.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
-    dialog.resize(580, 340)
+    if summary:
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+        dialog.resize(400, dialog.sizeHint().height())
+    else:
+        dialog.resize(580, 340)
     accepted = dialog.exec() == QDialog.DialogCode.Accepted
     dialog.deleteLater()
     return accepted
@@ -110,6 +145,19 @@ def _eligible(window, task, before):
             and not os.path.lexists(state_path(task.filepath)))
 
 
+def _success_summary(result):
+    if (result.cancelled or not result.sets or result.ignored
+            or any(group.outcome != Outcome.VERIFIED for group in result.sets)):
+        return None
+    if len(result.sets) > 1:
+        return f"All {len(result.sets)} archives passed the check. No damage was found."
+    count = len(result.sets[0].volumes)
+    if count == 1:
+        return "No damage was found in the archive."
+    parts = "Both parts" if count == 2 else f"All {count} parts"
+    return f"{parts} are complete. No damage was found."
+
+
 def report_verification(window, batch, result, before, *, automatic=False):
     lines = [f"{os.path.basename(s.folder)} / {s.entry_volume or s.base} "
              f"({s.outcome.value})\n" + "\n".join((s.message, *s.notes))
@@ -120,7 +168,7 @@ def report_verification(window, batch, result, before, *, automatic=False):
               and _eligible(window, t, before)]
     if not repair:
         if not automatic:
-            show_report(window, "Verify Integrity", lines)
+            show_report(window, "Verify Integrity", lines, summary=_success_summary(result))
         return
     lines.append("Redownload only these files? The old copies will be kept in the "
                  "batch folder with a .damaged suffix.\n" +

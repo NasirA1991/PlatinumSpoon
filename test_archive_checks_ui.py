@@ -70,8 +70,32 @@ def test_real_archive_test_preserves_bytes_and_queue():
             patch.object(ui, "show_report") as report:
         ui.check_selection(win, verify=True)
         assert "(verified)" in report.call_args.args[-1][0]
+        assert report.call_args.kwargs["summary"] == "No damage was found in the archive."
     assert path.read_bytes() == before and not (path.parent / "example.txt").exists()
     assert task.status == "Completed" and not win.workers
+
+
+def test_success_dialog_and_mixed_results():
+    from types import SimpleNamespace
+    group = SimpleNamespace(volumes=("a.001", "a.002"), outcome=ui.Outcome.VERIFIED)
+    result = SimpleNamespace(sets=[group], cancelled=False, ignored=())
+    summary = ui._success_summary(result)
+    assert summary == "Both parts are complete. No damage was found."
+
+    def inspect(dialog):
+        report = dialog.findChild(ui.QPlainTextEdit)
+        assert report.isHidden()
+        toggle = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Show details")
+        toggle.click()
+        assert not report.isHidden() and "a.001" in report.toPlainText()
+        toggle.click()
+        assert report.isHidden()
+        return ui.QDialog.DialogCode.Rejected
+
+    with patch.object(ui.QDialog, "exec", inspect):
+        ui.show_report(None, "Verify Integrity", ["a.001 (verified)"], summary=summary)
+    result.sets.append(SimpleNamespace(outcome=ui.Outcome.DAMAGED))
+    assert ui._success_summary(result) is None
 
 
 def test_cancel_stops_the_worker():
@@ -99,6 +123,7 @@ def test_cancel_stops_the_worker():
 
 if __name__ == "__main__":
     for func in (test_numbering_before_download, test_partial_selection_active_work_and_updates_are_excluded,
-                 test_real_archive_test_preserves_bytes_and_queue, test_cancel_stops_the_worker):
+                 test_real_archive_test_preserves_bytes_and_queue, test_success_dialog_and_mixed_results,
+                 test_cancel_stops_the_worker):
         func()
         print("ok", func.__name__)
