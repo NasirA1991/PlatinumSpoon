@@ -57,7 +57,7 @@ URLs appear in any result, message or note.
 | --- | --- | --- |
 | `VERIFIED` | 7-Zip tested the archive successfully. Check notes for stale size metadata. | — |
 | `MISSING` | `missing_volumes` are absent (not on disk, gap in numbering, or proved by the tool) | the missing ones (queue them) |
-| `DAMAGED` | `damaged_volumes` are clearly identified (size mismatch without a passing archive test) | `damaged_volumes` only, **after user confirmation** |
+| `DAMAGED` | `damaged_volumes` are clearly identified (structural damage or a size mismatch without a passing archive test) | `damaged_volumes` only, **after user confirmation** |
 | `AMBIGUOUS` | the set failed but the damaged volume could not be identified | nothing selective — re-verify or redownload the whole set |
 | `PASSWORD_REQUIRED` | encrypted archive requires a separate password-aware tool | — |
 | `UNSUPPORTED` | 7-Zip could not open it (unknown/unsupported format, or a damaged entry header — indistinguishable) | nothing automatic |
@@ -70,7 +70,18 @@ whose size was unknown, that extraction will succeed for non-integrity
 reasons (disk space, path limits, unsupported methods), or that a
 different-but-valid archive was not substituted upstream.
 
-## Evidence rules (why a volume is never blamed without evidence)
+## Evidence rules
+
+The bounded probes in `archive_headers.py` identify zero-byte files and HTML
+responses, check ZIP directory bounds, check the 7-Zip start header and validate
+RAR 4 and RAR 5 main header CRCs. They leave unknown signatures to 7-Zip.
+Split ZIP segments do not individually require an end record. Verification
+checks each archive set and reports affected basenames only.
+
+The GUI compares file identity, size and timestamps before and after the test
+and again at confirmation. Only a task with a matching recorded output identity
+can be offered for repair. A confirmed repair moves the old file to a unique
+backup in its own folder, then queues the original link for a fresh transfer.
 
 - A **member-level CRC error** is ambiguous even when the archived
   member has exactly the same name as a volume. Its data can span files.
@@ -82,7 +93,7 @@ different-but-valid archive was not substituted upstream.
   Same-size corruption can resemble a missing tail. Only a known gap,
   an absent file or explicit missing-file evidence justifies `MISSING`.
 - **"Cannot open the file as archive"** → `UNSUPPORTED`, with a note that
-  a damaged entry header is indistinguishable from an unsupported format.
+  an unrecognized header may indicate damage or an unsupported format.
   The entry volume is never blamed for this.
 - Filename analysis never infers a final volume and never claims
   completeness: a consecutive run of parts proves nothing about volumes
@@ -102,7 +113,7 @@ different-but-valid archive was not substituted upstream.
   argument and reports encrypted archives as `PASSWORD_REQUIRED`.
 - **Progress**: `on_progress` receives the overall percentage (0..100),
   `on_set_start(base, entry_basename)` fires once per set before testing.
-- **Redownload**: only `damaged_volumes` (and queued `missing_volumes`)
+- **Redownload**: only `damaged_volumes`
   are identified precisely enough for selective redownload; the user
   confirms in the GUI. The engine never deletes, retries or downloads.
 - **Folders**: the tool reads sibling volumes from the entry volume's

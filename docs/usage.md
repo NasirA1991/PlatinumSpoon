@@ -109,6 +109,19 @@ Select a batch or check every part of an archive. Right-click the selection and 
 - **Check Archive Parts** looks for missing or duplicate numbers in queued filenames. It works before downloading. A sequence without gaps could still be missing its last part.
 - **Verify Integrity** checks finished files against known sizes and runs a read-only 7-Zip test. You can cancel without changing the queue. A passing test cannot establish who created the archive.
 
+A successful test shows **Completed ✓** or **Extracted ✓** in the queue. A batch
+gets a checkmark only when all its files passed. Badges last for this session and
+clear if a checked part changes. PlatinumSpoon checks for empty files, HTML
+responses, incorrect sizes and damaged ZIP, 7-Zip and RAR headers.
+
+When the check identifies a specific damaged download, review the filenames
+and choose **Redownload damaged files**. The app keeps the old copies alongside
+the downloads with a `.damaged` suffix. Allow enough room for both copies.
+Closing the report leaves the files alone. Files that have changed, belong to
+another task, are hidden by a filter or have no recorded ownership cannot be
+replaced through this dialog. A general CRC error can span several parts, so
+it does not trigger an offer to replace a particular part.
+
 The Gofile picker warns when you leave out a known part, including the last part.
 You can still download a subset.
 
@@ -119,7 +132,7 @@ and the downloaded files stay in place. Hover over the error for details. After
 fixing the problem, use **Verify Integrity** again. **Extract Now** runs without
 the automatic check.
 
-Neither right-click check extracts, deletes or downloads files. An ambiguous result means the check could not identify a specific bad part. Encrypted archives require a separate password-aware tool.
+The checks themselves are read-only. An ambiguous result means the check could not identify a specific bad part. Encrypted archives require a separate password-aware tool.
 
 ### Adjust speed and background behavior
 

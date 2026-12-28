@@ -19,7 +19,7 @@ Boundary rules agreed for this milestone:
 * No Qt, no network, no download-engine or GUI imports. The GUI owns
   worker threads, progress display and confirmation dialogs; this module
   only computes typed results.
-* Only size evidence identifies a specific damaged volume. An archived
+* Only structural or size evidence identifies a specific damaged volume. An archived
   member can have exactly the same name as any of its containing volumes.
 * Diagnostics carry basenames only - never absolute paths or URLs.
 
@@ -35,6 +35,8 @@ import threading
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Iterable, List, Optional, Tuple
+
+from archive_headers import inspect_volume
 
 __all__ = [
     "Outcome", "SequenceKind", "QueuedFile", "SequenceVolume",
@@ -85,7 +87,7 @@ class Outcome(Enum):
     VERIFIED          7-Zip tested the archive successfully,
     MISSING           a volume the set needs is not there (absent from disk,
                       a gap in the numbering, or proved absent by the tool),
-    DAMAGED           a known-size mismatch without a passing archive test,
+    DAMAGED           volume-specific structural or size evidence,
     AMBIGUOUS         the set failed verification but the damaged volume
                       could not be identified (set-level failure),
     PASSWORD_REQUIRED the archive is encrypted and no usable password was
@@ -795,6 +797,35 @@ def verify_archive_files(volumes: Iterable[VolumeInput],
             progress(index + 1)
             continue
 
+        problems = {}
+        unreadable = False
+        for vol in archive_set.volumes:
+            if should_stop and should_stop():
+                cancelled = True
+                break
+            try:
+                problem = inspect_volume(
+                    vol.path, standalone=archive_set.kind is SequenceKind.STANDALONE,
+                    first=vol.number in (None, 1))
+            except OSError:
+                unreadable = True
+                break
+            if problem:
+                problems[vol.filename] = problem
+        if cancelled or unreadable:
+            results.append(_result(
+                archive_set, entry_name, Outcome.CANCELLED if cancelled else Outcome.AMBIGUOUS,
+                "Verification cancelled." if cancelled else "Could not read an archive volume."))
+            progress(index + 1)
+            continue
+        if problems:
+            results.append(_result(
+                archive_set, entry_name, Outcome.DAMAGED,
+                " ".join(f"{name} — {reason}." for name, reason in problems.items()),
+                damaged_volumes=tuple(problems), notes=notes))
+            progress(index + 1)
+            continue
+
         if tool is None:
             if mismatches:
                 results.append(_result(
@@ -875,7 +906,7 @@ def verify_archive_files(volumes: Iterable[VolumeInput],
                 "7-Zip could not complete the test: volume(s) "
                 + ", ".join(focus) + " are missing.",
                 missing_volumes=focus, duplicates=duplicates, notes=notes))
-        elif outcome is Outcome.AMBIGUOUS and mismatches:
+        elif outcome in (Outcome.AMBIGUOUS, Outcome.UNSUPPORTED) and mismatches:
             # The tool failed without naming a volume, but a size mismatch
             # clearly identifies a wrong file: damage is confirmed for it.
             results.append(_result(

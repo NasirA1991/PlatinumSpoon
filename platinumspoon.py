@@ -71,7 +71,8 @@ from PyQt6.QtCore import (
     Qt, QTimer, QUrl, QEvent, QRectF, QSize, QPointF, QDate, pyqtSignal,
     QLockFile, QByteArray, QThread,
 )
-from archive_checks_ui import check_selection
+from archive_checks_ui import (check_selection, snapshot, record_verification,
+                               refresh_badges, report_verification)
 from archive_verification import (Outcome, QueuedFile, VolumeInput, analyze_filenames,
                                   verify_archive_files)
 from theme_styles import (
@@ -431,7 +432,7 @@ class ModernTaskDelegate(QStyledItemDelegate):
             status_text = item.text(2) if item else ""
             if status_text:
                 is_error = "Error" in status_text or status_text == "Contains Errors" or status_text == "CAPTCHA Timeout"
-                is_done = status_text in ("Completed", "Extracted")
+                is_done = status_text.removesuffix(" ✓") in ("Completed", "Extracted")
                 is_active = status_text in ("Downloading", "Active", "Verifying...", "Extracting...", "Solving CAPTCHA...", "Waiting for you to solve CAPTCHA", "Starting...")
                 is_paused = status_text in ("Paused", "Pausing...", "Cancelled", "Extract Cancelled")
 
@@ -1678,6 +1679,7 @@ class DownloadTask:
         # when the extractor doesn't report one. Not persisted.
         self.extract_progress = None
         self.verifying_archive = False
+        self.verified_set = None
 
     def to_dict(self):
         return {
@@ -1816,6 +1818,7 @@ def save_history(tasks):
 class MainWindow(QMainWindow):
     # Emitted from the file-reading thread: ([(package, [urls])], [error text]).
     _links_loaded = pyqtSignal(object, object)
+    _repair_requested = pyqtSignal(object, object, object)
     _folder_loaded = pyqtSignal(object, str, int, str)
     _update_verified = pyqtSignal(str, str, str)
     # Emitted when a download result should raise a desktop notification:
@@ -1861,6 +1864,9 @@ class MainWindow(QMainWindow):
         self.registry = default_registry()
         self.is_all_selected = False
         self.extracted_folders = set()
+        self._manual_checks = set()
+        self._badge_refresh_at = 0
+        self._repair_requested.connect(self._offer_archive_repair, Qt.ConnectionType.QueuedConnection)
         self._force_exit = False
         self._tray_notice_shown = False
         self._auto_shutdown_armed = False
@@ -2780,7 +2786,7 @@ class MainWindow(QMainWindow):
         if mode == "File Name":
             return (min(task.filename.casefold() for task in folder_tasks), folder_name)
         if mode == "Status":
-            return (*self._status_sort_key(folder_item.text(2)), folder_name)
+            return (*self._status_sort_key(folder_item.text(2).removesuffix(" ✓")), folder_name)
         if mode == "Progress":
             known_size = sum(task.total_bytes for task in folder_tasks)
             if known_size:
@@ -4471,6 +4477,29 @@ class MainWindow(QMainWindow):
         return any(t is not task and t.output_id and
                    os.path.normcase(os.path.realpath(t.filepath)) == path for t in self.tasks)
 
+    def restart_download(self, task):
+        """Only after a confirmed removal or a successful repair backup."""
+        task.verified_set = None
+        task._dl_url = task._dl_cookies = task._dl_user_agent = None
+        task.retry_count = 0
+        task.cancel_flag = False
+        task.pause_flag = False
+        task.output_id = None
+        task.segmented = False
+        task.progress = 0.0
+        task.speed = 0.0
+        task.downloaded_bytes = 0
+        task.total_bytes = 0
+        task.error_message = ""
+        task.status = "Pending"
+        self.watch_for_auto_shutdown(task)
+        # A fresh download of an update asks again when it completes.
+        task.install_handled = False
+        self.extracted_folders.discard(task.save_dir)
+
+    def _offer_archive_repair(self, tasks, result, before):
+        report_verification(self, tasks, result, before, automatic=True)
+
     def force_redownload_selected(self):
         tasks_to_redownload = self.get_selected_tasks()
         if not tasks_to_redownload:
@@ -4518,20 +4547,7 @@ class MainWindow(QMainWindow):
                 task.error_message = f"Could not delete existing file before redownload. {format_error_message(e)}"
                 continue
 
-            task.cancel_flag = False
-            task.pause_flag = False
-            task.output_id = None
-            task.segmented = False
-            task.progress = 0.0
-            task.speed = 0.0
-            task.downloaded_bytes = 0
-            task.total_bytes = 0
-            task.error_message = ""
-            task.status = "Pending"
-            self.watch_for_auto_shutdown(task)
-            # A fresh download of an update asks again when it completes.
-            task.install_handled = False
-            self.extracted_folders.discard(task.save_dir)
+            self.restart_download(task)
             redownloaded += 1
 
         if skipped or failed or redownloaded == 0:
@@ -4656,6 +4672,9 @@ class MainWindow(QMainWindow):
             return f"{s}s"
 
     def update_ui(self):
+        if time.monotonic() >= self._badge_refresh_at:
+            refresh_badges(self.tasks)
+            self._badge_refresh_at = time.monotonic() + 5
         global_speed = 0.0
         
         # Update individual tasks
@@ -4684,12 +4703,16 @@ class MainWindow(QMainWindow):
             if task.tree_item.text(SOURCE_COL) != label:
                 task.tree_item.setText(SOURCE_COL, label)
                 task.tree_item.setToolTip(SOURCE_COL, f"Source: {label}")
-            task.tree_item.setText(2, "Verifying..." if task.verifying_archive else task.status)
+            verified = bool(task.verified_set) and task.status in ("Completed", "Extracted")
+            display = task.status + (" ✓" if verified else "")
+            task.tree_item.setText(2, "Verifying..." if task.verifying_archive else display)
             # Apply word wrap to the tooltip text to avoid very long horizontal lines
             if "Error" in task.status and task.error_message:
                 import textwrap
                 wrapped_text = "\n".join(textwrap.wrap(task.error_message, width=60))
                 task.tree_item.setToolTip(2, wrapped_text)
+            elif verified:
+                task.tree_item.setToolTip(2, "Archive integrity verified by 7-Zip.")
             elif task.status == "Waiting for you to solve CAPTCHA":
                 task.tree_item.setToolTip(
                     2, "Complete the \"Verify you are human\" check in the browser window that opened.")
@@ -4723,9 +4746,21 @@ class MainWindow(QMainWindow):
             if has_active_dl:
                 self.speed_graph.add_sample(global_speed)
             
-        # Update top-level batch folders
+        # Index the queue once per refresh, including hidden rows in totals.
+        by_item = {}
+        largest_sizes = {}
+        first_added = {}
+        for t in self.tasks:
+            if t.tree_item is not None:
+                by_item[id(t.tree_item)] = t
+            largest_sizes[t.save_dir] = max(largest_sizes.get(t.save_dir, 0), t.total_bytes)
+            if t.added_at:
+                first_added[t.save_dir] = min(first_added.get(t.save_dir, t.added_at), t.added_at)
+
         for i in range(self.tree.topLevelItemCount()):
             batch_item = self.tree.topLevelItem(i)
+            directory = batch_item.data(0, BATCH_PATH_ROLE)
+            largest_known = largest_sizes.get(directory, 0)
             total_dl = 0
             total_size = 0
             total_speed = 0.0
@@ -4735,6 +4770,7 @@ class MainWindow(QMainWindow):
             any_downloading = False
             extracting_progress = []
             verifying = False
+            all_verified = True
             task_sources = set()
 
             child_count = batch_item.childCount()
@@ -4743,9 +4779,10 @@ class MainWindow(QMainWindow):
                 
             for j in range(child_count):
                 child = batch_item.child(j)
-                task = next((t for t in self.tasks if t.tree_item == child), None)
+                task = by_item.get(id(child))
                 if task:
                     task_sources.add(source_label(task.link))
+                    all_verified &= bool(task.verified_set) and task.status in ("Completed", "Extracted")
                     # Add task.total_bytes if it's available
                     if hasattr(task, 'total_bytes') and task.total_bytes > 0:
                         total_dl += getattr(task, 'downloaded_bytes', 0)
@@ -4757,7 +4794,6 @@ class MainWindow(QMainWindow):
                         # Estimate total size for UI based on largest known file
                         ext = os.path.splitext(task.filename)[1].lower()
                         if ext in ('.rar', '.zip'):
-                            largest_known = max([getattr(x, 'total_bytes', 0) for x in self.tasks if x.save_dir == batch_item.data(0, BATCH_PATH_ROLE)] + [0])
                             total_size += largest_known
                             
                     total_speed += getattr(task, 'speed', 0.0)
@@ -4790,38 +4826,20 @@ class MainWindow(QMainWindow):
                 prog_str = f"{prog:.1f}%" if known else "-"
             speed_str = f"{total_speed:.2f} MB/s" if total_speed > 0 else "-"
             size_str = format_size_pair(total_dl, total_size, self.size_unit)
-            added = [t.added_at for t in self.tasks
-                     if t.save_dir == batch_item.data(0, BATCH_PATH_ROLE) and getattr(t, 'added_at', 0)]
-            added_ts = min(added) if added else 0.0
+            added_ts = first_added.get(directory, 0)
             batch_item.setText(ADDED_COL, _dt.datetime.fromtimestamp(added_ts).strftime("%Y-%m-%d %H:%M") if added_ts else "-")
             batch_item.setData(ADDED_COL, Qt.ItemDataRole.UserRole, added_ts)
 
             eta_str = "-"
             if any_downloading and total_speed > 0 and total_size > 0:
-                largest_known_size = 0
-                for k in range(batch_item.childCount()):
-                    t = next((x for x in self.tasks if x.tree_item == batch_item.child(k)), None)
-                    if t and hasattr(t, 'total_bytes') and t.total_bytes > largest_known_size:
-                        largest_known_size = t.total_bytes
-                
-                # Calculate ETA for the entire batch using all tasks
-                remaining_bytes_batch = 0
-                for k in range(batch_item.childCount()):
-                    t = next((x for x in self.tasks if x.tree_item == batch_item.child(k)), None)
-                    if t:
-                        if hasattr(t, 'total_bytes') and t.total_bytes > 0:
-                            remaining_bytes_batch += (t.total_bytes - getattr(t, 'downloaded_bytes', 0))
-                        else:
-                            ext = os.path.splitext(t.filename)[1].lower()
-                            if ext in ('.rar', '.zip'):
-                                remaining_bytes_batch += largest_known_size
-                        
+                remaining_bytes_batch = total_size - total_dl
                 if remaining_bytes_batch > 0:
                     eta_seconds = remaining_bytes_batch / (total_speed * 1024 * 1024)
                     eta_str = self.format_eta(eta_seconds)
             
-            batch_item.setText(2, "Verifying..." if verifying else batch_status)
-            batch_item.setToolTip(2, "")
+            label = "Completed ✓" if all_verified and batch_status == "Completed" else batch_status
+            batch_item.setText(2, "Verifying..." if verifying else label)
+            batch_item.setToolTip(2, "All files passed archive verification." if all_verified else "")
             batch_item.setText(3, prog_str)
             batch_item.setText(4, speed_str)
             batch_item.setText(5, eta_str)
@@ -4897,6 +4915,8 @@ class MainWindow(QMainWindow):
         """Schedule shutdown once an armed queue has completely settled."""
         if (
             self.workers
+            or getattr(self, "_manual_checks", None)
+            or getattr(self, "_reviewing_repair", False)
             or not self.auto_shutdown_checkbox.isChecked()
             or self._auto_shutdown_triggered
         ):
@@ -5089,6 +5109,8 @@ class MainWindow(QMainWindow):
             folders[task.save_dir].append(task)
             
         for directory, tasks_in_folder in folders.items():
+            if directory in self._manual_checks:
+                continue
             if directory in self.extracted_folders or any(t.uid in self.workers for t in tasks_in_folder):
                 continue
 
@@ -5226,6 +5248,8 @@ class MainWindow(QMainWindow):
             for task in tasks:
                 task.extract_progress = value
 
+        checked = [t for t in tasks if t.filepath in members]
+        before = snapshot(checked)
         for task in tasks:
             task.verifying_archive = True
         try:
@@ -5240,6 +5264,9 @@ class MainWindow(QMainWindow):
             raise ExtractionCancelled()
         failures = [f"{group.entry_volume or group.base} — {group.message}"
                     for group in result.sets if group.outcome is not Outcome.VERIFIED]
+        stable = record_verification(checked, result, before)
+        if not stable:
+            failures.append("Files changed during verification. Check them again.")
         if not starts.issubset(members):
             failures.append("An archive could not be checked by 7-Zip.")
         if not failures:
@@ -5250,6 +5277,8 @@ class MainWindow(QMainWindow):
             task.error_message = message
         self.extracted_folders.discard(tasks[0].save_dir)
         self.trigger_history_save()
+        if stable and any(group.damaged_volumes for group in result.sets):
+            self._repair_requested.emit(checked, result, before)
         return False
 
     def extract_folder(self, tasks_in_folder, force=False):
@@ -5832,6 +5861,7 @@ class MainWindow(QMainWindow):
         # Session data belongs to exactly one attempt. Clear stale state before
         # any early return so a failed re-resolution cannot leave an old signed
         # URL reachable through Copy Direct Link.
+        task.verified_set = None
         task._dl_url = None
         task._dl_cookies = None
         task._dl_user_agent = None

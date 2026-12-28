@@ -11,11 +11,11 @@ PlatinumSpoon is a desktop download manager for Windows, macOS and Linux. Paste 
 PlatinumSpoon builds on [SilverSpoon v1.6.0](https://github.com/billysams21/SilverSpoon/releases/tag/v1.6.0). It keeps parallel downloads, scheduling and automatic extraction, and adds the file hosts and features below. Here’s what’s new in the fork.
 
 - **More supported hosts.** Download from [FuckingFast, DataNodes, BZZHR, FileKeeper, Gofile, FileDitch, FilesYard and Yandex Disk](#supported-hosts), plus direct HTTP(S) links.
-- **[Archive checks](docs/usage.md#check-archives).** Spot missing parts in the queue or test downloads with 7-Zip before unpacking.
+- **[Archive checks](docs/usage.md#check-archives).** Spot missing parts, test archives with 7-Zip and redownload identified damaged parts.
 - **Native Mac builds.** Choose the [Apple Silicon or Intel download](#install) for your Mac.
 - **Ready-to-run Linux packages.** Choose an [AppImage, Flatpak, portable archive or AUR package](docs/usage.md#linux-installation-options).
 - **More ways to add links.** [Scan a web page](docs/usage.md#add-links) for downloads or drop a DLC container or HTML file onto the queue.
-- **Queue controls.** Drag rows to change the order, sort by size or speed, and copy resolved links for another downloader.
+- **Queue controls.** Search filenames and batches, filter by status and use [Manage Queue](docs/usage.md#manage-queue) to reorder files or batches with undo.
 - **Desktop integration.** Keep downloads running in the system tray, get desktop notifications or set the computer to shut down when the queue finishes.
 - **Lifetime statistics and backups.** See how much you’ve downloaded and [move your settings and totals](docs/usage.md#backups-and-local-data) to another computer.
 - **File protection.** New downloads get a numbered name if a file already exists. If the progress record for a parallel download is damaged, the app stops and keeps the partial file.

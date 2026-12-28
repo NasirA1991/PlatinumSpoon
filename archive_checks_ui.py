@@ -1,6 +1,8 @@
-"""Read-only archive checks for the queue's context menu."""
+"""Archive checks and explicit repair offers for the queue."""
 import os
 import shutil
+import stat
+import tempfile
 
 from PyQt6.QtCore import QThread, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -8,10 +10,11 @@ from PyQt6.QtWidgets import (
     QProgressDialog, QVBoxLayout,
 )
 
-from archive_verification import QueuedFile, VolumeInput, analyze_filenames, verify_archive_files
+from archive_verification import Outcome, QueuedFile, VolumeInput, analyze_filenames, verify_archive_files
+from segmented import state_path
 
 
-def show_report(parent, title, lines):
+def show_report(parent, title, lines, *, repair=False):
     dialog = QDialog(parent)
     dialog.setWindowTitle(title)
     layout = QVBoxLayout(dialog)
@@ -20,11 +23,16 @@ def show_report(parent, title, lines):
     report.setPlainText("\n\n".join(lines))
     layout.addWidget(report)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+    if repair:
+        button = buttons.addButton("Redownload damaged files", QDialogButtonBox.ButtonRole.ActionRole)
+        button.setAutoDefault(False)
+        button.clicked.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
     dialog.resize(580, 340)
-    dialog.exec()
+    accepted = dialog.exec() == QDialog.DialogCode.Accepted
     dialog.deleteLater()
+    return accepted
 
 
 class VerificationWorker(QThread):
@@ -44,6 +52,113 @@ class VerificationWorker(QThread):
         except Exception:
             # Avoid forwarding paths or raw tool output to the GUI.
             self.result = None
+
+
+def _stamp(task):
+    try:
+        info = os.stat(task.filepath, follow_symlinks=False)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def snapshot(tasks):
+    return {t.uid: _stamp(t) for t in tasks}
+
+
+def record_verification(tasks, result, before):
+    """Keep only stable, successful sets marked. No session marks go to history."""
+    current = snapshot(tasks)
+    by_path = {os.path.abspath(t.filepath): t for t in tasks}
+    for task in tasks:
+        task.verified_set = None
+    if result.cancelled or before != current:
+        return False
+    for group in result.sets:
+        if group.outcome != Outcome.VERIFIED:
+            continue
+        members = [by_path.get(os.path.join(group.folder, name)) for name in group.volumes]
+        if all(t and current[t.uid] for t in members):
+            stamps = {t.uid: current[t.uid] for t in members}
+            for task in members:
+                task.verified_set = stamps
+    return True
+
+
+def refresh_badges(tasks):
+    groups = {}
+    for task in tasks:
+        if task.verified_set:
+            groups.setdefault(id(task.verified_set), []).append(task)
+    for group in groups.values():
+        if (any(t.status not in ("Completed", "Extracted", "Extracting...", "Extract Cancelled")
+                for t in group) or snapshot(group) != group[0].verified_set):
+            for task in group:
+                task.verified_set = None
+
+
+def _eligible(window, task, before):
+    stamp = before.get(task.uid)
+    return (stamp is not None and task in window.tasks and not task.is_update
+            and task.uid not in window.workers and window._queue_row_visible(task)
+            and (task.status in ("Completed", "Extracted", "Extract Cancelled")
+                 or task.status.startswith("Extract Error"))
+            and list(stamp[:2]) == task.output_id and _stamp(task) == stamp
+            and not window._shared_destination(task)
+            and not os.path.lexists(state_path(task.filepath)))
+
+
+def report_verification(window, batch, result, before, *, automatic=False):
+    lines = [f"{os.path.basename(s.folder)} / {s.entry_volume or s.base} "
+             f"({s.outcome.value})\n" + "\n".join((s.message, *s.notes))
+             for s in result.sets]
+    damaged = {os.path.join(s.folder, name) for s in result.sets
+               if s.outcome is Outcome.DAMAGED for name in s.damaged_volumes}
+    repair = [t for t in batch if os.path.abspath(t.filepath) in damaged
+              and _eligible(window, t, before)]
+    if not repair:
+        if not automatic:
+            show_report(window, "Verify Integrity", lines)
+        return
+    lines.append("Redownload only these files? The old copies will be kept in the "
+                 "batch folder with a .damaged suffix.\n" +
+                 "\n".join(f"• {t.folder_name} / {t.filename}" for t in repair))
+    window._reviewing_repair = True
+    try:
+        if show_report(window, "Verify Integrity", lines, repair=True) is not True:
+            return
+    finally:
+        window._reviewing_repair = False
+    restarted = []
+    for task in repair:
+        # A modal dialog runs an event loop. Check ownership and file identity
+        # again in case another worker or an external program changed it.
+        if not _eligible(window, task, before):
+            continue
+        try:
+            fd, backup = tempfile.mkstemp(prefix=task.filename[:40] + ".", suffix=".damaged",
+                                          dir=task.save_dir)
+            os.close(fd)
+            try:
+                os.replace(task.filepath, backup)
+            except OSError:
+                os.unlink(backup)
+                raise
+        except OSError:
+            continue
+        window.restart_download(task)
+        restarted.append(task)
+    if restarted:
+        repaired_dirs = {task.save_dir for task in restarted}
+        for task in window.tasks:
+            if task.save_dir in repaired_dirs and task.status == "Extract Error (Verification)":
+                task.status = "Completed"
+                task.error_message = ""
+        window.trigger_history_save()
+    if len(restarted) != len(repair):
+        QMessageBox.warning(window, "Redownload", "Skipped files that changed, were busy or could not be backed up.")
 
 
 def check_selection(window, *, verify):
@@ -85,6 +200,16 @@ def check_selection(window, *, verify):
         QMessageBox.information(window, title, "Wait for all selected archive parts to finish.")
         return
 
+    directories = {task.save_dir for task in batch}
+    window._manual_checks.update(directories)
+    try:
+        _verify_batch(window, batch, title)
+    finally:
+        window._manual_checks.difference_update(directories)
+
+
+def _verify_batch(window, batch, title):
+    before = snapshot(batch)
     files = tuple(VolumeInput(t.filepath, t.total_bytes or None) for t in batch)
     tool = window._find_extractor()[2]
     worker = VerificationWorker(window, files, shutil.which(tool) if tool else None)
@@ -115,7 +240,8 @@ def check_selection(window, *, verify):
     if result is None:
         QMessageBox.warning(window, title, "Verification stopped unexpectedly. No files were changed.")
     elif not result.cancelled:
-        lines = [f"{os.path.basename(s.folder)} / {s.entry_volume or s.base} "
-                 f"({s.outcome.value})\n" + "\n".join((s.message, *s.notes))
-                 for s in result.sets]
-        show_report(window, title, lines)
+        if not record_verification(batch, result, before):
+            QMessageBox.warning(window, title, "Files changed during verification. Check them again.")
+            return
+        window.update_ui()
+        report_verification(window, batch, result, before)
