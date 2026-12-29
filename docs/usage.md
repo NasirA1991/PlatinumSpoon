@@ -164,6 +164,7 @@ To locate the local files, open your home folder (`%USERPROFILE%` on Windows or 
 | File | Contents |
 | --- | --- |
 | `.platinumspoon_settings.json` | Preferences and schedule |
+| `.platinumspoon_settings.json.recovery` | Fallback preferences if the settings file is unreadable. Pending installers are excluded. |
 | `.platinumspoon_history.json` | Queue, original links and paths |
 | `.platinumspoon_history.json.recovery` | Local copy of the current queue for unreadable history. Invalid individual rows are skipped on startup. |
 | `.platinumspoon_stats.json` | Lifetime totals |

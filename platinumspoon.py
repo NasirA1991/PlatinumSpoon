@@ -645,7 +645,7 @@ def bandwidth_bytes(settings):
     return settings.get("bandwidth_limit", 0) * 1024**2
 
 
-def load_settings():
+def load_settings(notify=None):
     default_downloads = download_directory()
 
     default_settings = {
@@ -672,18 +672,29 @@ def load_settings():
     }
     settings_path = get_settings_path()
     if os.path.exists(settings_path):
-        try:
-            with open(settings_path, 'r', encoding='utf-8') as f:
-                loaded = json.load(f)
+        for candidate in (settings_path, settings_path + ".recovery"):
+            try:
+                with open(candidate, encoding="utf-8") as f:
+                    loaded = json.load(f)
+                if not isinstance(loaded, dict):
+                    continue
+                if candidate != settings_path:
+                    loaded.pop("pending_update", None)
+                    if notify:
+                        notify("Settings restored from the recovery copy.")
                 default_settings.update(loaded)
-        except Exception:
-            pass
-
+                break
+            except (OSError, ValueError, RecursionError):
+                continue
+        else:
+            if notify:
+                notify("Settings could not be read. Using defaults.")
     return default_settings
 
 def save_settings(settings):
     try:
         user_stats.atomic_write_json(get_settings_path(), settings)
+        user_stats.save_settings_copy(get_settings_path(), settings)
         return True
     except Exception as e:
         logging.error("Failed to save settings: %s", e)
@@ -1911,7 +1922,7 @@ class MainWindow(QMainWindow):
         if os.path.exists(icon_path):
             self.setWindowIcon(QIcon(icon_path))
         
-        self.settings = load_settings()
+        self.settings = load_settings(lambda message: self.statusBar().showMessage(message, 15000))
         self.limiter = BandwidthLimiter(bandwidth_bytes(self.settings))
         self.workers = {}
         self._history_save_timer = QTimer(self)
