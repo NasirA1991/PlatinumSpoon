@@ -2575,15 +2575,15 @@ class MainWindow(QMainWindow):
         self.retry_btn.clicked.connect(self.retry_selected)
         action_layout.addWidget(self.retry_btn)
 
-        action_layout.addStretch()
-        main_layout.addLayout(action_layout)
-        action_layout = QHBoxLayout()
-        action_layout.setSpacing(8)
-
         self.force_redownload_btn = QPushButton("Force Redownload")
         self.force_redownload_btn.setObjectName("darkRedBtn")
         self.force_redownload_btn.clicked.connect(self.force_redownload_selected)
         action_layout.addWidget(self.force_redownload_btn)
+
+        action_layout.addStretch()
+        main_layout.addLayout(action_layout)
+        action_layout = QHBoxLayout()
+        action_layout.setSpacing(8)
 
         self.copy_log_btn = QPushButton("Copy Error Details")
         self.copy_log_btn.clicked.connect(self.copy_selected_error_log)
