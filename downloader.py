@@ -91,8 +91,17 @@ class DownloadManager:
         offset = os.path.getsize(task.filepath)
         if offset:
             headers["Range"] = f"bytes={offset}-"
-        with contextlib.closing(self._get_following_safe_redirects(
-                url, headers=headers, cookies=cookies)) as response:
+        response = self._get_following_safe_redirects(url, headers=headers, cookies=cookies)
+        if offset and response.status_code == 416 and not response.headers.get("content-range"):
+            response.close()
+            # Keep the rejected file. Point the marker at the exclusive new
+            # destination before a second request can write a single byte.
+            reserve_destination(task, fresh=True)
+            atomic_write_json(marker, {"filename": task.filename, "output_id": task.output_id})
+            offset = 0
+            headers.pop("Range")
+            response = self._get_following_safe_redirects(url, headers=headers, cookies=cookies)
+        with contextlib.closing(response) as response:
             if (response.status_code == 416 and offset and
                     content_range_total(response.headers.get("content-range")) == offset):
                 total = offset

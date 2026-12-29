@@ -1699,8 +1699,10 @@ class FolderSelectionDialog(QDialog):
 
 def needs_server_filename(task):
     """Only adopt a server name before reserving the destination."""
-    return not task.output_id and os.path.splitext(task.filename)[1].lower() in (
-        "", ".php", ".asp", ".aspx", ".jsp", ".cgi")
+    if task.output_id or os.path.lexists(task.filepath) or os.path.lexists(segment_state_path(task.filepath)):
+        return False
+    return os.path.splitext(task.filename)[1].lower() in (
+        "", ".php", ".asp", ".aspx", ".jsp", ".cgi", ".do", ".action")
 
 
 class DownloadTask:
@@ -5677,6 +5679,13 @@ class MainWindow(QMainWindow):
         try:
             total, ranges = probe_ranges(url, headers)
         except Exception as e:
+            if (resuming and isinstance(e, urllib.error.HTTPError) and
+                    e.code == 416 and not e.headers.get("Content-Range")):
+                e.close()
+                if self._stopped(task):
+                    return True
+                self._keep_partial_and_restart(task)
+                return False
             if not resuming:
                 return False  # let the single-connection path report it
             self._update_download_failed(task, e)
@@ -5731,6 +5740,11 @@ class MainWindow(QMainWindow):
             return True
         except Exception as e:
             task.speed = 0
+            if (isinstance(e, urllib.error.HTTPError) and e.code == 416
+                    and not e.headers.get("Content-Range") and not self._stopped(task)):
+                e.close()
+                self._keep_partial_and_restart(task)
+                return False
             self._update_download_failed(task, e)
             return True
         task.speed = 0

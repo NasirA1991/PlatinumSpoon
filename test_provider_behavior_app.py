@@ -468,6 +468,97 @@ def test_resume_without_range_total_keeps_partial_and_retries_once():
         fixture.stop()
 
 
+def test_cli_416_keeps_original_and_restarts_without_range():
+    fixture = RecordingServer().start()
+    fixture.route("/retry", body=PAYLOAD)
+    fixture.reject_ranges = True
+    link = "https://datanodes.to/retry"
+    script = {link: {"direct_url": fixture.url("/retry"), "cookies": {}, "user_agent": "UA"}}
+    cwd = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            os.chdir(root)
+            try:
+                original = Path("retry")
+                original.write_bytes(b"old")
+                marker = Path(".platinumspoon-" + downloader.hashlib.sha256(link.encode()).hexdigest() + ".json")
+                marker.write_text(json.dumps({"filename": original.name,
+                                              "output_id": transfer.file_identity(original)}))
+                with captured_output():
+                    assert _cli_manager([link], script, root).run() == 0
+                assert not marker.exists()
+                assert original.read_bytes() == b"old"
+                assert Path("retry (1)").read_bytes() == PAYLOAD
+                assert fixture.ranges == ["bytes=3-", None]
+            finally:
+                os.chdir(cwd)
+    finally:
+        fixture.stop()
+
+
+def test_segmented_416_keeps_checkpoint_and_restarts_sequentially():
+    fixture = RecordingServer().start()
+    fixture.route("/retry.bin", body=PAYLOAD)
+    fixture.reject_ranges = True
+    win = window()
+    win.settings["max_connections"] = 1
+    try:
+        for reject_probe in (True, False):
+            with tempfile.TemporaryDirectory() as root:
+                task = app.DownloadTask(fixture.url("/retry.bin"), root)
+                os.makedirs(task.save_dir)
+                win._reserve(task)
+                original = Path(task.filepath)
+                original.write_bytes(b"x")
+                task.segmented = True
+                checkpoint = Path(app.segment_state_path(task.filepath))
+                size = app.MIN_SEGMENT * 2
+                checkpoint.write_text(json.dumps({"total": size, "segments": [[0, size, 1]]}))
+                before = checkpoint.read_bytes()
+                fixture.ranges.clear()
+                if reject_probe:
+                    win._download_direct_file(task)
+                    assert checkpoint.read_bytes() == before
+                else:
+                    with patch.object(app, "probe_ranges", return_value=(size, True)):
+                        win._download_direct_file(task)
+                    assert json.loads(checkpoint.read_text())["segments"] == [[0, size, 1]]
+                assert task.status == "Completed", task.error_message
+                assert not task.segmented and original.read_bytes() == b"x"
+                assert Path(task.filepath).read_bytes() == PAYLOAD
+                assert len(fixture.ranges) == 2 and fixture.ranges[-1] is None
+    finally:
+        fixture.stop()
+
+
+def test_script_endpoint_names_and_unowned_legacy_partials():
+    fixture = RecordingServer().start()
+    fixture.route("/download", headers={
+        "Content-Disposition": 'attachment; filename="sample.bin"'}, body=PAYLOAD)
+    win = window()
+    win.settings["max_connections"] = 1
+    try:
+        for method in (win._download_direct_file, win._download_session_file):
+            for suffix in (".php", ".do", ".action"):
+                for legacy in (True, False):
+                    with tempfile.TemporaryDirectory() as root:
+                        task = app.DownloadTask(fixture.url("/download" + suffix), root)
+                        original = Path(task.filepath)
+                        if legacy:
+                            original.parent.mkdir()
+                            original.write_bytes(b"old")
+                        method(task, task.link)
+                        assert task.status == "Completed", task.error_message
+                        if legacy:
+                            assert original.read_bytes() == b"old"
+                            assert task.filename == "download (1)" + suffix
+                        else:
+                            assert task.filename == "sample.bin"
+                        assert Path(task.filepath).read_bytes() == PAYLOAD
+    finally:
+        fixture.stop()
+
+
 def test_fresh_range_ignored_falls_back_to_sequential():
     fixture = RecordingServer().start()
     fixture.route("/file.bin", body=PAYLOAD)
