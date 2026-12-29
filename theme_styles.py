@@ -1088,8 +1088,11 @@ PLUM_THEME_QSS = _recolor_qss(DARK_THEME_QSS, {
 })
 
 
-def _tinted_dark_theme(base, window, panel, button, border, text, muted, accent, primary, hover, speed):
-    return _recolor_qss(DARK_THEME_QSS, {
+def _tinted_dark_theme(base, window, panel, button, border, text, muted, accent, primary, hover, speed, checked):
+    # Checked controls need a brighter fill than primary buttons on these backgrounds.
+    source = DARK_THEME_QSS.replace("::indicator:checked {\n    background-color: #1f6feb;",
+                                    "::indicator:checked {\n    background-color: " + checked + ";")
+    return _recolor_qss(source, {
         **dict.fromkeys(("#0a0c0f", "#101318", "#0d0f14"), base),
         **dict.fromkeys(("#0d0f12", "#0f1115", "#14181f", "#12151a"), window),
         **dict.fromkeys(("#14171d", "#161922", "#1c212c"), panel),
@@ -1104,10 +1107,10 @@ def _tinted_dark_theme(base, window, panel, button, border, text, muted, accent,
 
 NORD_THEME_QSS = _tinted_dark_theme(
     "#272e3b", "#2e3440", "#3b4252", "#434c5e", "#56647a",
-    "#eceff4", "#c2cfe1", "#88c0d0", "#40628a", "#496c94", "#a3be8c")
+    "#eceff4", "#c2cfe1", "#88c0d0", "#40628a", "#496c94", "#a3be8c", "#5f8bb4")
 PINE_THEME_QSS = _tinted_dark_theme(
     "#0c1b19", "#102522", "#18342f", "#25473f", "#376156",
-    "#e4f4e9", "#aecdc0", "#83dfbf", "#216553", "#277360", "#e7c879")
+    "#e4f4e9", "#aecdc0", "#83dfbf", "#216553", "#277360", "#e7c879", "#31856a")
 LINEN_THEME_QSS = _recolor_qss(LIGHT_THEME_QSS, {
     "#1f883d": "#42642a", "#8c959f": "#776f65",
     "#ffffff": "#fffbf1", "#f6f8fa": "#f4eddd", "#d0d7de": "#d9cbb5",

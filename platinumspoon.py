@@ -408,6 +408,7 @@ class ReorderableTreeWidget(QTreeWidget):
 
 # Keep the percentage legible on both sides of the moving fill boundary.
 # Each pair gives the dark-theme and light-theme fill respectively.
+_PROGRESS_BORDERS = ("#8295ad", "#59677a")
 _PROGRESS_FILLS = {
     "extract": ("#b9a0ff", "#6532b5"),
     "error": ("#b0bdcf", "#48586c"),
@@ -536,7 +537,7 @@ class ModernTaskDelegate(QStyledItemDelegate):
                 bar_rect = QRectF(rect.x() + 4, bar_y, bar_w, bar_h)
                 is_dark = option.palette.color(QPalette.ColorRole.Window).lightness() < 128
                 trough_color = QColor("#1c222c" if is_dark else "#e2e8f0")
-                trough_border = QColor("#66778e" if is_dark else "#677589")
+                trough_border = QColor(_PROGRESS_BORDERS[0 if is_dark else 1])
 
                 painter.setPen(QPen(trough_border, 1))
                 painter.setBrush(QBrush(trough_color))

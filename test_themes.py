@@ -62,6 +62,12 @@ def test_theme_switch_and_restore():
         indicator = qt.styleSheet().split("QCheckBox::indicator:enabled {")[1].split("}")[0]
         border = re.search(r"solid (#[a-f0-9]+)", indicator)[1]
         assert contrast(border, palette.window().color()) >= 3
+        assert contrast(app._PROGRESS_BORDERS[0 if dark else 1], palette.window().color()) >= 3
+        for control in ("QCheckBox", "QTreeWidget", "QRadioButton"):
+            rules = qt.styleSheet().split(control + "::indicator:checked {")[1].split("}")[0]
+            color = re.search(r"background-color: (#[a-f0-9]+)", rules)[1]
+            assert contrast(color, palette.window().color()) >= 3, (name, control, color)
+            assert contrast(color, "#ffffff") >= 3, (name, control, color)
         win.tree.setFocus()
         qt.processEvents()
         before = win.start_btn.grab().toImage()

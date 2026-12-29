@@ -372,10 +372,10 @@ def test_registry_routes_stashbox_and_only_stashbox():
     assert registry.lookup("https://evil.com/?u=https://stashbox.example/d/x") \
         is registry.direct
     assert registry.supports("https://stashbox.example.evil.com/d/x") is False
-    # The derived legacy facade views are unchanged by a DIRECT+DIRECT host.
-    assert providers.RESOLVER_HOSTS == ("fuckingfast.co", "datanodes.to", "bzzhr.to")
-    assert providers.FORM_HOSTS == ("filekeeper.net",)
-    assert providers.DIRECT_AFTER_SOLVE_HOSTS == ("bzzhr.to",)
+    # A DIRECT+DIRECT provider stays out of all three derived host lists.
+    for hosts in (providers.RESOLVER_HOSTS, providers.FORM_HOSTS,
+                  providers.DIRECT_AFTER_SOLVE_HOSTS):
+        assert set(STASHBOX.domains).isdisjoint(hosts)
     # The CLI stays browser-hosts only: Stashbox is desktop-only.
     assert STASHBOX.resolution_kind is ResolutionKind.DIRECT
 
