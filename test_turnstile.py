@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import types
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -42,6 +43,17 @@ def test_find_browsers_picks_up_arch_brave_binary():
             cf_turnstile.shutil.which = real_which
 
         assert fake_brave in browsers, browsers
+
+
+def test_mac_user_applications_browser():
+    with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, HOME=home), \
+            patch.object(sys, "platform", "darwin"):
+        binary = os.path.join(home, "Applications", "Chromium.app", "Contents", "MacOS", "Chromium")
+        os.makedirs(os.path.dirname(binary))
+        with open(binary, "wb"):
+            pass
+        os.chmod(binary, 0o700)
+        assert binary in cf_turnstile._browser_candidates()
 
 
 def test_browser_profiles_private_and_temporary():

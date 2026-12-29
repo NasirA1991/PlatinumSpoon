@@ -251,18 +251,18 @@ def _browser_candidates():
             # Arch's brave-bin and the Brave snap install `brave`; the .deb/.rpm
             # packages install `brave-browser`.
             "brave", "brave-browser", "microsoft-edge", "microsoft-edge-stable",
+            "vivaldi", "vivaldi-stable", "opera",
         )),
         "/snap/bin/chromium",
         # Official Brave tarball installs live here without a PATH wrapper.
         "/opt/brave.com/brave/brave",
-        # macOS application bundles.
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-        os.path.expanduser("~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
     ]
-    
+    if sys.platform == "darwin":
+        for root in ("/Applications", os.path.expanduser("~/Applications")):
+            for name in ("Google Chrome", "Chromium", "Microsoft Edge",
+                         "Brave Browser", "Vivaldi", "Opera"):
+                system_paths.append(os.path.join(root, name + ".app", "Contents", "MacOS", name))
+
     for path in system_paths:
         if path and os.path.isfile(path) and path not in found:
             found.append(path)

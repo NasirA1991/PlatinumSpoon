@@ -313,6 +313,16 @@ def test_corrupt_settings_recover_without_pending_install():
             assert "defaults" in notices[-1]
 
 
+def test_windows_extractor_uses_alternate_program_files():
+    with tempfile.TemporaryDirectory() as root:
+        exe = Path(root, "7-Zip", "7z.exe")
+        exe.parent.mkdir()
+        exe.touch()
+        with patch.object(app.sys, "platform", "win32"), patch.dict(
+                os.environ, {"ProgramW6432": "", "ProgramFiles": "", "ProgramFiles(x86)": root}):
+            assert app.MainWindow._find_extractor() == ("7z", str(exe), str(exe))
+
+
 def test_settings_writer_keeps_preferences():
     win = window()
     win.settings["max_workers"] = 6

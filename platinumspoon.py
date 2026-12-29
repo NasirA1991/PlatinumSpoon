@@ -1117,13 +1117,15 @@ class WarningDialog(QDialog):
             "Clear other checkmarks before acting on a single file.</p>"
             "<h3>Keyboard shortcuts in the queue</h3>"
             "<table width='100%' cellspacing='4' cellpadding='3'>"
-            "<tr><td width='32%'><b>S / Space</b></td>"
+            "<tr><td width='32%'><b>S</b></td>"
             "<td>Start or resume selected downloads</td></tr>"
-            "<tr><td><b>P / Space</b></td><td>Pause selected downloads</td></tr>"
+            "<tr><td><b>P</b></td><td>Pause selected downloads</td></tr>"
+            "<tr><td><b>Space</b></td><td>Pause if the first selected download is starting "
+            "or downloading. Otherwise start or resume the selection.</td></tr>"
             "<tr><td><b>C</b></td><td>Cancel selected downloads</td></tr>"
             "<tr><td><b>R</b></td><td>Retry failed downloads</td></tr>"
             "<tr><td><b>F</b></td>"
-            "<td>Force Redownload deletes the existing file and starts over</td></tr>"
+            "<td>Force Redownload shows which files it will delete or keep before restarting</td></tr>"
             "<tr><td><b>Delete</b></td>"
             "<td>Remove selected tasks from the queue</td></tr>"
             "</table>"
@@ -5301,12 +5303,19 @@ class MainWindow(QMainWindow):
                 bundled_7z = os.path.join(sys._MEIPASS, '7z.exe')
             else:
                 bundled_7z = os.path.join(os.path.dirname(os.path.abspath(__file__)), '7z.exe')
-            installed_7z = r"C:\Program Files\7-Zip\7z.exe"
-            installed_winrar = r"C:\Program Files\WinRAR\WinRAR.exe"
-            if os.path.exists(installed_7z):
+            roots = [os.environ.get(key) for key in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)")]
+            roots.extend((r"C:\Program Files", r"C:\Program Files (x86)"))
+
+            def installed(app, exe):
+                return next((os.path.join(root, app, exe) for root in roots
+                             if root and os.path.isabs(root) and os.path.isfile(os.path.join(root, app, exe))), None)
+
+            installed_7z = installed("7-Zip", "7z.exe")
+            installed_winrar = installed("WinRAR", "WinRAR.exe")
+            if installed_7z:
                 extractor_type = '7z'
                 base_cmd = installed_7z
-            elif os.path.exists(installed_winrar):
+            elif installed_winrar:
                 extractor_type = 'winrar'
                 base_cmd = installed_winrar
             elif os.path.exists(bundled_7z):

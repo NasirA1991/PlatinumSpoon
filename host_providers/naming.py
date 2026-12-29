@@ -11,6 +11,21 @@ import urllib.parse
 _INVALID_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
+def _portable_name(name):
+    # Windows device names remain reserved even with an extension.
+    if re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]",
+                    name.partition(".")[0].rstrip(), re.I):
+        name = "_" + name
+    # Leave room for collision numbers and .segments.json. Preserve the
+    # multipart suffix so adjacent archive volumes stay distinguishable.
+    data = name.encode("utf-8")
+    if len(data) > 224:
+        suffix = re.search(r"(?:\.part\d+)?\.[a-z0-9]{1,12}(?:\.\d{3,6})?$", name, re.I)
+        tail = suffix.group() if suffix and len(suffix.group()) <= 40 else ""
+        name = data[:224 - len(tail.encode("utf-8"))].decode("utf-8", "ignore").rstrip(" .") + tail
+    return name
+
+
 def filename_from_content_disposition(value):
     """File name from a Content-Disposition header (RFC 6266/5987), or None."""
     if not value:
@@ -27,7 +42,7 @@ def filename_from_content_disposition(value):
             return None
         raw = (m.group(1) if m.group(1) is not None else m.group(2)).strip()
     name = _INVALID_FILENAME_CHARS.sub("_", raw.replace("\\", "/").split("/")[-1]).strip(" .")
-    return name or None
+    return _portable_name(name) or None
 
 
 def filename_from_link(link):
@@ -48,4 +63,4 @@ def filename_from_link(link):
     except ValueError:
         raw = link.rstrip("/").split("/")[-1]
     name = _INVALID_FILENAME_CHARS.sub("_", urllib.parse.unquote(raw)).strip(" .")
-    return name or "download"
+    return _portable_name(name) or "download"
