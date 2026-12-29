@@ -60,6 +60,16 @@ class RemovalPlan:
             files.append((state_path(self.path), self.checkpoint))
         return files
 
+    def drop_empty_checkpoint(self, task):
+        """Return to sequential mode only if no range data has been written."""
+        with _destination_lock:
+            if (not self.owns_output or not self.owns_checkpoint or self.output[2]
+                    or removal_plan(task) != self):
+                return False
+            os.remove(state_path(self.path))
+            task.segmented = False
+            return True
+
     def remove(self, task):
         with _destination_lock:
             if removal_plan(task) != self:
@@ -81,11 +91,11 @@ def removal_plan(task):
     return RemovalPlan(path, output, checkpoint, owned, state_owned)
 
 
-def reserve_destination(task):
+def reserve_destination(task, *, fresh=False):
     """Claim an empty output exclusively, or resume the same task's own file."""
     with _destination_lock:
         path = task.filepath
-        if task.output_id and os.path.isfile(path) and not os.path.islink(path):
+        if not fresh and task.output_id and os.path.isfile(path) and not os.path.islink(path):
             if file_identity(path) == task.output_id:
                 if task.segmented and not os.path.isfile(state_path(path)):
                     raise IOError("Missing progress file. Use Force Redownload to restart.")

@@ -635,7 +635,7 @@ from transfer import (
 from segmented import (
     BandwidthLimiter,
     SegmentedDownload, probe as probe_ranges, state_path as segment_state_path,
-    MIN_SEGMENT, content_range_total,
+    MIN_SEGMENT, RangeIgnored, content_range_total,
 )
 
 CURRENT_VERSION = "v1.8.1"
@@ -5142,6 +5142,13 @@ class MainWindow(QMainWindow):
         reserve_destination(task)
         self.trigger_history_save()
 
+    def _keep_partial_and_restart(self, task):
+        # Keep rejected bytes untouched. A new exclusive destination also
+        # prevents treating a sparse partial as a contiguous prefix.
+        reserve_destination(task, fresh=True)
+        task.verified_set = None
+        self.trigger_history_save()
+
     def manual_extract_selected(self):
         selected_tasks = self.get_selected_tasks()
         if not selected_tasks:
@@ -5545,7 +5552,19 @@ class MainWindow(QMainWindow):
         task.status = "Downloading"
         task.error_message = ""
         try:
-            with contextlib.closing(urllib.request.urlopen(req, timeout=30)) as r:
+            try:
+                response = urllib.request.urlopen(req, timeout=30)
+            except urllib.error.HTTPError as rejected:
+                if (rejected.code != 416 or not initial_size or
+                        rejected.headers.get("Content-Range")):
+                    raise
+                rejected.close()
+                if self._stopped(task):
+                    return
+                self._keep_partial_and_restart(task)
+                initial_size = 0
+                response = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30)
+            with contextlib.closing(response) as r:
                 status = getattr(r, "status", 200) or 200
                 initial_size, task.total_bytes = response_plan(status, r.headers, initial_size)
                 mode = "ab" if initial_size else "wb"
@@ -5680,6 +5699,7 @@ class MainWindow(QMainWindow):
         if self._stopped(task):
             return True
         sequential = not task.segmented and not resuming
+        fresh = sequential and not os.path.getsize(task.filepath)
         task.segmented = True
         self.trigger_history_save()
         try:
@@ -5688,6 +5708,17 @@ class MainWindow(QMainWindow):
                 should_stop=lambda: self._stopped(task),
                 on_progress=on_progress, limiter=self.limiter, sequential_partial=sequential,
             ).run()
+        except RangeIgnored as e:
+            task.speed = 0
+            if fresh and not self._stopped(task):
+                plan = removal_plan(task)
+                if plan.drop_empty_checkpoint(task):
+                    self.trigger_history_save()
+                else:
+                    self._keep_partial_and_restart(task)
+                return False
+            self._update_download_failed(task, e)
+            return True
         except Exception as e:
             task.speed = 0
             self._update_download_failed(task, e)
@@ -5866,9 +5897,18 @@ class MainWindow(QMainWindow):
                 resume_header['Range'] = f'bytes={initial_size}-'
                 mode = 'ab'
 
-            with contextlib.closing(self._session_request(
-                    "GET", dl_url, headers=resume_header, cookies=cookies,
-                    stream=True)) as r:
+            response = self._session_request(
+                "GET", dl_url, headers=resume_header, cookies=cookies, stream=True)
+            if (initial_size and response.status_code == 416 and
+                    not response.headers.get("content-range")):
+                response.close()
+                if self._stopped(task):
+                    return
+                self._keep_partial_and_restart(task)
+                initial_size, mode = 0, "wb"
+                response = self._session_request(
+                    "GET", dl_url, headers=headers, cookies=cookies, stream=True)
+            with contextlib.closing(response) as r:
                 if r.status_code == 416 and initial_size > 0:
                     server_total = content_range_total(r.headers.get('content-range', ''))
                     if server_total and initial_size == server_total:

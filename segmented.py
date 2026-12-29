@@ -22,14 +22,18 @@ MIN_SEGMENT = 4 * 1024 * 1024  # never split work into pieces smaller than this
 CHUNK = 64 * 1024
 # Statuses a host uses to say "too many connections"; the download carries on
 # with fewer instead of failing.
-THROTTLE_CODES = (403, 429, 503)
+THROTTLE_CODES = (429, 503)
 # The link itself is gone (expired/removed): stop now instead of retrying.
-FATAL_CODES = (401, 404, 410)
+FATAL_CODES = (401, 403, 404, 410, 416)
 MAX_WORKER_FAILURES = 5
 
 
 class RangeNotSupported(Exception):
     """The server ignored a Range request, so the file can't be segmented."""
+
+
+class RangeIgnored(RangeNotSupported):
+    """A full body was sent instead of the requested byte range."""
 
 
 def state_path(path):
@@ -247,6 +251,8 @@ class SegmentedDownload:
         with urllib.request.urlopen(req, timeout=self.timeout) as r:
             status = getattr(r, "status", 200) or 200
             cr = parse_content_range(r.headers.get("Content-Range"))
+            if status == 200:
+                raise RangeIgnored("Server ignored the requested byte range.")
             if status != 206 or not cr or cr[0] != seg.pos or cr[2] != self.total:
                 raise RangeNotSupported(f"server answered {status} to a range request")
             while not self.stop.is_set():

@@ -70,6 +70,8 @@ Opening a DLC container requires an internet connection. PlatinumSpoon sends a k
 | Find the files | Right-click and choose **Open Folder**. |
 | Copy a link | After a download starts, right-click and choose **Copy Direct Link**. **Copy Links** copies every resolved URL in the queue. These links can expire or grant temporary access. Keep them private. |
 
+If a server rejects a resume request without reporting the file size, PlatinumSpoon keeps the partial file and retries once from the beginning under a numbered name. Make sure there is space for both files.
+
 Older progress files can still resume. The app leaves a checkpoint on disk when it cannot verify that the checkpoint belongs to the selected download.
 
 ### Manage Queue

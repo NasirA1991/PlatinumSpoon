@@ -7,6 +7,7 @@ import os
 import tempfile
 import threading
 import time
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import segmented as S
@@ -175,7 +176,8 @@ def test_throttling_host_gets_fewer_connections():
 
 def test_range_ignored_and_dead_links_fail_fast():
     with tempfile.TemporaryDirectory() as d:
-        for kwargs, exc in (({"ignore_range": True}, S.RangeNotSupported), ({"status": 404}, Exception)):
+        for kwargs, exc in (({"ignore_range": True}, S.RangeNotSupported), ({"status": 404}, Exception),
+                            ({"status": 403}, urllib.error.HTTPError)):
             url, _, srv = serve(**kwargs)
             t0 = time.time()
             try:

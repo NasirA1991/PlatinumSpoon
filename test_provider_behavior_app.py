@@ -116,6 +116,8 @@ class RecordingServer:
     def __init__(self):
         self.requests = []          # (path, cookie header) in arrival order
         self.routes = {}
+        self.reject_ranges = False
+        self.ranges = []
         fixture = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -125,6 +127,12 @@ class RecordingServer:
             def _answer(self, send_body):
                 fixture.requests.append(
                     (self.path, self.headers.get("Cookie", "")))
+                fixture.ranges.append(self.headers.get("Range"))
+                if fixture.reject_ranges and self.headers.get("Range"):
+                    self.send_response(416)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 for prefix, (status, headers, body) in fixture.routes.items():
                     if self.path.startswith(prefix):
                         self.send_response(status)
@@ -432,6 +440,50 @@ def test_worker_cancellation_leaves_no_resolution_behind():
         assert task.status == status              # untouched by the worker
         assert task._dl_url is None and task._dl_cookies is None
     assert solver.stopped == 0                    # worker never tears the solver down
+
+
+def test_resume_without_range_total_keeps_partial_and_retries_once():
+    fixture = RecordingServer().start()
+    fixture.route("/recover.bin", body=PAYLOAD)
+    fixture.reject_ranges = True
+    win = window()
+    win.settings["max_connections"] = 1
+    try:
+        for method in (win._download_direct_file, win._download_session_file):
+            with tempfile.TemporaryDirectory() as root:
+                url = fixture.url("/recover.bin")
+                task = app.DownloadTask(url, root)
+                os.makedirs(task.save_dir, exist_ok=True)
+                win._reserve(task)
+                original = Path(task.filepath)
+                original.write_bytes(b"old")
+                fixture.ranges.clear()
+                method(task, url)
+                assert task.status == "Completed", task.error_message
+                assert original.read_bytes() == b"old"
+                assert Path(task.filepath).read_bytes() == PAYLOAD
+                assert [r for r in fixture.ranges if r] == ["bytes=3-"]
+                assert fixture.ranges[-1] is None
+    finally:
+        fixture.stop()
+
+
+def test_fresh_range_ignored_falls_back_to_sequential():
+    fixture = RecordingServer().start()
+    fixture.route("/file.bin", body=PAYLOAD)
+    win = window()
+    win.settings["max_connections"] = 2
+    try:
+        with tempfile.TemporaryDirectory() as root, patch.object(
+                app, "probe_ranges", return_value=(2 * app.MIN_SEGMENT, True)):
+            task = app.DownloadTask(fixture.url("/file.bin"), root)
+            win._download_direct_file(task)
+            assert task.status == "Completed", task.error_message
+            assert any(fixture.ranges) and fixture.ranges[-1] is None
+            assert not task.segmented and not os.path.exists(app.segment_state_path(task.filepath))
+            assert Path(task.filepath).read_bytes() == PAYLOAD
+    finally:
+        fixture.stop()
 
 
 def test_direct_filename_anchors_and_script_endpoint():
