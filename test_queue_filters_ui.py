@@ -90,6 +90,23 @@ def test_download_location_and_folder_action():
     win.deleteLater()
 
 
+def test_flatpak_uses_portal_with_qt_fallback():
+    win = window()
+    with tempfile.TemporaryDirectory(prefix="batch #") as folder, \
+            patch.object(app.sys, "platform", "linux"), \
+            patch.dict(os.environ, FLATPAK_ID="io.github.NasirA1991.PlatinumSpoon"), \
+            patch.object(app.shutil, "which", return_value="/usr/bin/xdg-open") as which, \
+            patch.object(app, "QProcess") as process, \
+            patch.object(app.QDesktopServices, "openUrl", return_value=True) as fallback:
+        win.open_selected_folder(folder)
+        which.assert_called_with("xdg-open")
+        proc = process.return_value
+        proc.start.assert_called_once_with("/usr/bin/xdg-open", [folder])
+        fallback.assert_not_called()
+        proc.finished.connect.call_args.args[0](1, None)
+        fallback.assert_called_once_with(app.QUrl.fromLocalFile(folder))
+
+
 def test_linux_folder_service_and_fallback():
     win = window()
     with tempfile.TemporaryDirectory(prefix="batch #") as folder, \

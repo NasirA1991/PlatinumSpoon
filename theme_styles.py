@@ -1011,7 +1011,7 @@ LIGHT_THEME_QSS = (
 )
 
 
-def _focus_rules(color):
+def _focus_rules(color, indicator):
     # Include named controls so their semantic button borders cannot mask focus.
     return """
 QPushButton:focus, QPushButton#primaryBtn:focus, QPushButton#successBtn:focus,
@@ -1021,11 +1021,15 @@ QCheckBox:focus, QRadioButton:focus, QTreeWidget:focus,
 QTabBar::tab:selected:focus, QMenu::item:selected, QMenuBar::item:selected {
     border: 2px solid %s;
 }
-""" % color
+QTreeWidget::indicator:enabled, QRadioButton::indicator:enabled,
+QCheckBox::indicator:enabled {
+    border: 1px solid %s;
+}
+""" % (color, indicator)
 
 
-DARK_THEME_QSS += _focus_rules("#ffdc80")
-LIGHT_THEME_QSS += _focus_rules("#17355b")
+DARK_THEME_QSS += _focus_rules("#ffdc80", "#aabacd")
+LIGHT_THEME_QSS += _focus_rules("#17355b", "#59677a")
 
 
 def _recolor_qss(source, colors):

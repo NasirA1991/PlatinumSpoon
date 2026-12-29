@@ -53,6 +53,15 @@ def test_theme_switch_and_restore():
             assert contrast(bg, fg) >= 4.5, (name, button, bg, fg)
         palette = qt.palette()
         assert contrast(palette.highlight().color(), palette.highlightedText().color()) >= 4.5
+        dark = palette.window().color().lightness() < 128
+        trough = "#1c222c" if dark else "#e2e8f0"
+        for colors in app._PROGRESS_FILLS.values():
+            fill = colors[0 if dark else 1]
+            assert contrast(fill, trough) >= 3
+            assert contrast(fill, "#0f172a" if dark else "#ffffff") >= 4.5
+        indicator = qt.styleSheet().split("QCheckBox::indicator:enabled {")[1].split("}")[0]
+        border = re.search(r"solid (#[a-f0-9]+)", indicator)[1]
+        assert contrast(border, palette.window().color()) >= 3
         win.tree.setFocus()
         qt.processEvents()
         before = win.start_btn.grab().toImage()

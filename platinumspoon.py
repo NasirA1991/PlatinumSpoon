@@ -406,6 +406,18 @@ class ReorderableTreeWidget(QTreeWidget):
         self.order_changed.emit()
 
 
+# Keep the percentage legible on both sides of the moving fill boundary.
+# Each pair gives the dark-theme and light-theme fill respectively.
+_PROGRESS_FILLS = {
+    "extract": ("#b9a0ff", "#6532b5"),
+    "error": ("#b0bdcf", "#48586c"),
+    "done": ("#86efac", "#146434"),
+    "batch_done": ("#53c487", "#16532d"),
+    "active": ("#67e8f9", "#026076"),
+    "batch_active": ("#81afff", "#204b9c"),
+}
+
+
 class ModernTaskDelegate(QStyledItemDelegate):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -522,18 +534,9 @@ class ModernTaskDelegate(QStyledItemDelegate):
                 bar_y = rect.y() + (rect.height() - bar_h) / 2
                 bar_w = rect.width() - 8
                 bar_rect = QRectF(rect.x() + 4, bar_y, bar_w, bar_h)
-                light_fill = False
-
-                window_bg = option.palette.color(QPalette.ColorRole.Window)
-                is_dark = window_bg.lightness() < 128
-
-                # Background trough
-                if is_dark:
-                    trough_color = QColor(28, 34, 44, 140)
-                    trough_border = QColor(45, 55, 70, 120)
-                else:
-                    trough_color = QColor(226, 232, 240)
-                    trough_border = QColor(203, 213, 225)
+                is_dark = option.palette.color(QPalette.ColorRole.Window).lightness() < 128
+                trough_color = QColor("#1c222c" if is_dark else "#e2e8f0")
+                trough_border = QColor("#66778e" if is_dark else "#677589")
 
                 painter.setPen(QPen(trough_border, 1))
                 painter.setBrush(QBrush(trough_color))
@@ -544,37 +547,17 @@ class ModernTaskDelegate(QStyledItemDelegate):
                 if fill_w > 0:
                     fill_rect = QRectF(rect.x() + 4, bar_y, fill_w, bar_h)
                     
-                    is_error = "Error" in status or status == "Contains Errors"
-                    is_done = status in ("Completed", "Extracted", "Extract Cancelled")
-                    
-                    # Parent (batch/folder) rows use deep blue/green; child (file)
-                    # rows use light aqua/green so the two read differently.
-                    # Violet while extracting so it reads differently from a download.
-                    is_parent = item.parent() is None
-                    light_fill = False
                     if status == "Extracting...":
-                        g_start, g_end = (QColor("#a78bfa"), QColor("#6d28d9")) if is_dark else (QColor("#7c3aed"), QColor("#5b21b6"))
-                    elif is_done:
-                        if is_parent:
-                            g_start, g_end = QColor("#15803d"), QColor("#14532d")
-                        else:
-                            g_start, g_end = QColor("#86efac"), QColor("#4ade80")
-                            light_fill = True
-                    elif is_error:
-                        # Muted slate/amber fill on error so it doesn't scream red alongside the red error tag
-                        g_start, g_end = (QColor("#64748b"), QColor("#475569")) if is_dark else (QColor("#94a3b8"), QColor("#64748b"))
-                    elif is_parent:
-                        g_start, g_end = QColor("#2563eb"), QColor("#1e3a8a")
+                        state = "extract"
+                    elif "Error" in status:
+                        state = "error"
                     else:
-                        g_start, g_end = QColor("#67e8f9"), QColor("#22d3ee")
-                        light_fill = True
-
-                    p_grad = QLinearGradient(fill_rect.topLeft(), fill_rect.bottomRight())
-                    p_grad.setColorAt(0, g_start)
-                    p_grad.setColorAt(1, g_end)
-
+                        state = "done" if status in ("Completed", "Extracted", "Extract Cancelled") else "active"
+                        if item.parent() is None:
+                            state = "batch_" + state
+                    fill_color = _PROGRESS_FILLS[state][0 if is_dark else 1]
                     painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QBrush(p_grad))
+                    painter.setBrush(QBrush(QColor(fill_color)))
                     painter.drawRoundedRect(fill_rect, 2, 2)
 
                 # Progress text
@@ -588,16 +571,17 @@ class ModernTaskDelegate(QStyledItemDelegate):
                 font.setBold(True)
                 painter.setFont(font)
                 
-                # Text contrast logic based on fill width
-                if light_fill and fill_w > bar_w * 0.4:
-                    text_color = QColor("#0f172a")
-                elif fill_w > bar_w * 0.4:
-                    text_color = QColor("#ffffff")
-                else:
-                    text_color = QColor("#ffffff") if is_dark else QColor("#1e293b")
-                    
-                painter.setPen(text_color)
-                painter.drawText(bar_rect, Qt.AlignmentFlag.AlignCenter, prog_str)
+                # Clip each text pass to its background, even at 50%.
+                for left, width, light_text in ((0, fill_w, not is_dark),
+                                                (fill_w, bar_w - fill_w, is_dark)):
+                    if width <= 0:
+                        continue
+                    painter.save()
+                    painter.setClipRect(QRectF(bar_rect.x() + left, bar_y, width, bar_h),
+                                        Qt.ClipOperation.IntersectClip)
+                    painter.setPen(QColor("#ffffff" if light_text else "#0f172a"))
+                    painter.drawText(bar_rect, Qt.AlignmentFlag.AlignCenter, prog_str)
+                    painter.restore()
                 painter.restore()
                 return
 
@@ -3117,8 +3101,11 @@ class MainWindow(QMainWindow):
 
         # Ask the desktop session to open the directory with its own settings.
         # A file manager spawned by a packaged app can inherit its Qt theme.
-        busctl = shutil.which("busctl") if sys.platform.startswith("linux") else None
-        if not busctl:
+        linux = sys.platform.startswith("linux")
+        sandbox = linux and (bool(os.environ.get("FLATPAK_ID")) or os.path.isfile("/.flatpak-info"))
+        # In Flatpak the runtime's xdg-open delegates to the host portal.
+        opener = shutil.which("xdg-open" if sandbox else "busctl") if linux else None
+        if not opener:
             open_default()
             return
         proc = QProcess(self)
@@ -3142,7 +3129,10 @@ class MainWindow(QMainWindow):
 
         proc.finished.connect(finished)
         proc.errorOccurred.connect(failed)
-        proc.start(busctl, ["--user", "--timeout=3s", "call", "org.freedesktop.FileManager1",
+        if sandbox:
+            proc.start(opener, [folder_path])
+            return
+        proc.start(opener, ["--user", "--timeout=3s", "call", "org.freedesktop.FileManager1",
                             "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1",
                             "ShowFolders", "ass", "1", bytes(url.toEncoded()).decode("ascii"), ""])
 
