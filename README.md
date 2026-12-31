@@ -30,7 +30,7 @@ Choose a ready-to-run download below or [build from source](#build-from-source).
 | | Running from a folder | [Portable .tar.gz][portable] | Extract the archive and run **PlatinumSpoon** inside the **PlatinumSpoon** folder. Keep the folder together. |
 | | Arch Linux and derivatives | [platinumspoon-bin](https://aur.archlinux.org/packages/platinumspoon-bin) | Run `paru -S platinumspoon-bin` and launch **PlatinumSpoon** from the application menu. |
 | **macOS** | Apple Silicon (arm64) | [DMG][arm-dmg] · [ZIP][arm-zip] | Open the DMG or unzip the app, then move **PlatinumSpoon** to **Applications**. |
-| | Intel (x86-64) | Not available yet | [Run from source](#build-from-source). |
+| | Intel (x86-64) | [DMG][intel-dmg] · [ZIP][intel-zip] | Open the DMG or unzip the app, then move **PlatinumSpoon** to **Applications**. |
 
 **Arch Linux** · The AUR package `platinumspoon-bin` installs the same portable Linux archive. You only need one of these options.
 
@@ -85,5 +85,7 @@ PlatinumSpoon is an independent community fork of [SilverSpoon](https://github.c
 [sums]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/SHA256SUMS
 [arm-dmg]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-macOS-arm64.dmg
 [arm-zip]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-macOS-arm64.zip
+[intel-dmg]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-macOS-x86_64.dmg
+[intel-zip]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-macOS-x86_64.zip
 
 <!-- end release downloads -->
