@@ -30,9 +30,6 @@ def versions() -> dict[str, str]:
     return {
         "platinumspoon.py": _search("platinumspoon.py", r'^CURRENT_VERSION = "v([^"]+)"'),
         "metainfo.xml": release.get("version", ""),
-        "platinumspoon-git/PKGBUILD.in": _search(
-            "packaging/aur/platinumspoon-git/PKGBUILD.in", r"^pkgver=([^\s]+)"
-        ),
     }
 
 

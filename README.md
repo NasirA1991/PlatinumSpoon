@@ -32,7 +32,7 @@ Choose a ready-to-run download below or [build from source](#build-from-source).
 | **macOS** | Apple Silicon (arm64) | [DMG][arm-dmg] · [ZIP][arm-zip] | Open the DMG or unzip the app, then move **PlatinumSpoon** to **Applications**. |
 | | Intel (x86-64) | [DMG][intel-dmg] · [ZIP][intel-zip] | Open the DMG or unzip the app, then move **PlatinumSpoon** to **Applications**. |
 
-**Arch Linux** · The AUR package `platinumspoon-bin` installs the same portable Linux archive. You only need one of these options.
+**Arch Linux** · Choose one prebuilt package. For stable releases use `paru -S platinumspoon-bin`. To test betas and release candidates use [`paru -S platinumspoon-beta-bin`](https://aur.archlinux.org/packages/platinumspoon-beta-bin).
 
 **Which Mac do I have?** Open **Apple menu → About This Mac**. Choose Apple Silicon for an Apple M-series chip or Intel for an Intel processor.
 

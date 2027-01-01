@@ -363,6 +363,8 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ github.ref_name }}
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ contains(github.ref_name, '-') && 'false' || 'legacy' }}
           files: dist/*
           body_path: ${{ runner.temp }}/RELEASE_NOTES.md
           generate_release_notes: false
@@ -388,26 +390,21 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Render PKGBUILD
+      - name: Render binary package for the release channel
+        id: aur
         env:
-          REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.source.outputs.version }}
           SHA256: ${{ needs.linux_bundle.outputs.tarball_sha256 }}
         run: |
-          sed -e "s|@REPO@|${REPO}|g" \
-              -e "s|@TAG@|${TAG}|g" \
-              -e "s|@VERSION@|${VERSION}|g" \
-              -e "s|@SHA256@|${SHA256}|g" \
-              packaging/aur/platinumspoon-bin/PKGBUILD.in \
-              > packaging/aur/platinumspoon-bin/PKGBUILD
-      - name: Publish platinumspoon-bin
+          pkgname=$(python3 scripts/render_aur.py "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$VERSION" "$SHA256")
+          echo "pkgname=$pkgname" >> "$GITHUB_OUTPUT"
+      - name: Publish ${{ steps.aur.outputs.pkgname }}
         uses: KSXGitHub/github-actions-deploy-aur@084b0d9b15415bf9cdb65d44dad1efe37a354050 # v4.2.0
         with:
-          pkgname: platinumspoon-bin
-          pkgbuild: packaging/aur/platinumspoon-bin/PKGBUILD
+          pkgname: ${{ steps.aur.outputs.pkgname }}
+          pkgbuild: packaging/aur/${{ steps.aur.outputs.pkgname }}/PKGBUILD
           commit_username: ${{ secrets.AUR_USERNAME }}
           commit_email: ${{ secrets.AUR_EMAIL }}
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
-          commit_message: "platinumspoon-bin ${{ needs.source.outputs.version }}"
+          commit_message: "${{ steps.aur.outputs.pkgname }} ${{ github.ref_name }}"
           ssh_keyscan_types: ed25519,rsa,ecdsa

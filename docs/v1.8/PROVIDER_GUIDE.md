@@ -701,14 +701,8 @@ For a link on `files.stashbox.example`, three checks serve different purposes.
 
 Nothing to edit for a new provider — but know why it stays that way:
 
-- **AUR** (`packaging/aur/platinumspoon-git/PKGBUILD.in`) installs the
-  root-level modules and the whole subpackage with
-  `install -Dm0644 -t "$_dir/host_providers" host_providers/*.py` — the
-  wildcard picks up a new module automatically. The core test checks that
-  both modules share a directory. To verify an actual staged install, run Python from
-  outside the checkout with the staged directory on `PYTHONPATH` and
-  confirm both `providers.__file__` and `host_providers.__file__` point
-  inside it.
+- **AUR** packages install the frozen Linux bundle. Check imports in the
+  packaged app for both stable and beta builds.
 - **PyInstaller / AppImage / Flatpak** follow the static imports from the
   facade and `__init__.py`; no `--hidden-import`, no dynamic loading.
   Keep imports static in your module too.

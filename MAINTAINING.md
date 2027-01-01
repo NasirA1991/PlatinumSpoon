@@ -52,7 +52,7 @@ Extra fixes and features:
 - Cross-platform release check that opens the release page on Linux/macOS
   while keeping self-install Windows-only (published upstream as
   [#57](https://github.com/billysams21/SilverSpoon/pull/57)).
-- macOS browser discovery plus a macOS app/DMG build script (independent manual workflow), Windows portable packaging, Linux AppImage / Flatpak / tarball, AUR `platinumspoon-bin` and `platinumspoon-git`.
+- macOS browser discovery plus a macOS app/DMG build script (independent manual workflow), Windows portable packaging, Linux AppImage / Flatpak / tarball, AUR `platinumspoon-bin` and `platinumspoon-beta-bin`.
 - Rebranding, settings/history migration, new icon, rewritten docs and
   screenshots.
 
@@ -88,8 +88,7 @@ conflicts carefully, run the tests, and update `CHANGELOG.md`.
 
 ## Releasing
 
-1. Update the version in `platinumspoon.py`, the metainfo release and the
-   fallback `pkgver` in `packaging/aur/platinumspoon-git/PKGBUILD.in`.
+1. Update the version in `platinumspoon.py` and the metainfo release. The AUR package version comes from the release tag.
 2. Add the matching section to `CHANGELOG.md`.
 3. Run `python scripts/check_versions.py` and
    `python scripts/release_notes.py <version>`.

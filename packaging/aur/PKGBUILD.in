@@ -1,9 +1,9 @@
 # Maintainer: Nasir A. <112448715+NasirA1991@users.noreply.github.com>
 # Rendered by .github/workflows/release.yml for each v* tag.
-pkgname=platinumspoon-bin
-pkgver=@VERSION@
+pkgname=@PKGNAME@
+pkgver=@PKGVER@
 pkgrel=1
-pkgdesc="Bulk downloader for supported file hosts and direct links (binary release)"
+pkgdesc="Bulk downloader for supported file hosts and direct links (@CHANNEL@)"
 arch=('x86_64')
 url="https://github.com/@REPO@"
 license=('GPL-3.0-only')
@@ -13,13 +13,13 @@ depends=('hicolor-icon-theme' 'libxkbcommon-x11' 'xcb-util-cursor' 'xcb-util-ima
 optdepends=('chromium: alternative to the bundled CAPTCHA browser'
             '7zip: alternative to the bundled 7-Zip')
 provides=('platinumspoon')
-conflicts=('platinumspoon' 'platinumspoon-git')
+conflicts=('platinumspoon' 'platinumspoon-git' '@OTHER@')
 options=('!strip' '!debug')
-source=("$pkgname-$pkgver.tar.gz::$url/releases/download/@TAG@/PlatinumSpoon-$pkgver-linux-x86_64.tar.gz")
+source=("$pkgname-$pkgver.tar.gz::$url/releases/download/@TAG@/PlatinumSpoon-@VERSION@-linux-x86_64.tar.gz")
 sha256sums=('@SHA256@')
 
 package() {
-    local _bundle="$srcdir/PlatinumSpoon-$pkgver-linux-x86_64"
+    local _bundle="$srcdir/PlatinumSpoon-@VERSION@-linux-x86_64"
     install -d "$pkgdir/opt/platinumspoon"
     cp -a "$_bundle/PlatinumSpoon/." "$pkgdir/opt/platinumspoon/"
 

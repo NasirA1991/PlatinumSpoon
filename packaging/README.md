@@ -32,9 +32,13 @@ any) must be `v<version>` or start with `v<version>-` (pre-release suffix).
 `scripts/check_versions.py` verifies the version sources and
 `scripts/release_notes.py` renders the release notes from `CHANGELOG.md`.
 
-On a `v*` tag the workflow also publishes `platinumspoon-bin` to the AUR when
-`vars.AUR_ENABLED == 'true'`. `platinumspoon-git` is published by
-`.github/workflows/aur-git.yml` on pushes to `main` under the same variable.
+Once the release succeeds, the AUR job uses its Linux bundle and SHA-256 digest.
+Stable tags such as `v1.9.0` publish `platinumspoon-bin`. Tags such as
+`v1.9.0-beta1` and `v1.9.0-rc.2` publish `platinumspoon-beta-bin` with
+Arch versions `1.9.0beta1` and `1.9.0rc2`. Use increasing preview numbers.
+Other suffixes fail the AUR job without changing either channel.
+The archive and its inner directory use the base version in both cases.
+Both packages share `packaging/aur/PKGBUILD.in` and conflict with each other.
 
 ### AUR setup
 
@@ -54,17 +58,11 @@ gh secret set AUR_SSH_PRIVATE_KEY -R NasirA1991/PlatinumSpoon < ~/.ssh/aur_plati
 gh variable set AUR_ENABLED -R NasirA1991/PlatinumSpoon --body true
 ```
 
-Use your own AUR identity and key path. To publish outside the normal push
-triggers, use the intended release tag in place of the example below.
-Dispatching the release workflow on a tag also rebuilds and uploads the release
-assets. Check for an existing release before rerunning it.
-
-```sh
-gh workflow run release.yml -R NasirA1991/PlatinumSpoon --ref v1.7.2
-gh workflow run aur-git.yml -R NasirA1991/PlatinumSpoon --ref main
-```
-
-Without the variable both AUR jobs are skipped.
+Use the **Release** workflow's **Re-run failed jobs** option to retry a failed
+AUR upload. Pushing to `main` does not publish packages. To inspect the
+recipe locally, run `python3 scripts/render_aur.py OWNER/REPO TAG BASE_VERSION SHA256`
+with the Linux archive digest. Run `makepkg --printsrcinfo` and `makepkg` in the
+generated package directory. With `AUR_ENABLED` disabled, the AUR job is skipped.
 
 ## Local builds (development only)
 

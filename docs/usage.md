@@ -27,7 +27,14 @@ flatpak install ./PlatinumSpoon-*-x86_64.flatpak
 flatpak run io.github.NasirA1991.PlatinumSpoon
 ```
 
-**Arch Linux** users can choose [platinumspoon-bin](https://aur.archlinux.org/packages/platinumspoon-bin) for the packaged release or [platinumspoon-git](https://aur.archlinux.org/packages/platinumspoon-git) for the development version. The two packages conflict. The development version uses system dependencies, so install Chromium for browser checks and 7-Zip for extraction.
+**Arch Linux** · Both AUR packages use prebuilt downloads with Chromium and 7-Zip included. Install one at a time.
+
+| Channel | Install or switch |
+| --- | --- |
+| [Stable](https://aur.archlinux.org/packages/platinumspoon-bin) | `paru -S platinumspoon-bin` |
+| [Beta and release candidates](https://aur.archlinux.org/packages/platinumspoon-beta-bin) | `paru -S platinumspoon-beta-bin` |
+
+If you used `platinumspoon-git`, pause active transfers and quit PlatinumSpoon before switching. Accept the prompt to remove the conflicting package. The beta channel follows prereleases only. Switch to stable to follow final releases.
 
 ## Add links
 
