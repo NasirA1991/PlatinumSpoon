@@ -290,9 +290,10 @@ class TurnstileSolver(ProviderFlowBrowser):
 
     def __init__(self, profile_dir=None, timeout=10, show_window=False):
         self.TOKEN_TIMEOUT = timeout
-        # Off-screen by default. Not minimized: Chrome treats a minimized page
-        # as hidden and stops rendering it, which Turnstile can stall on. Takes
-        # effect the next time the browser starts.
+        # Wayland compositors control placement and may ignore off-screen
+        # coordinates. Elsewhere keep the page rendered off-screen.
+        self._wayland = sys.platform.startswith("linux") and (
+            os.environ.get("XDG_SESSION_TYPE") == "wayland" or bool(os.environ.get("WAYLAND_DISPLAY")))
         self.show_window = show_window
         self._notify = None      # per resolution: notify(waiting_for_user: bool)
         self._revealed = False   # window currently shown for the user
@@ -402,6 +403,7 @@ class TurnstileSolver(ProviderFlowBrowser):
                         "--no-default-browser-check",
                         "--disable-restore-session-state",
                         "--window-size=500,550",
+                        *(["--start-minimized"] if self._wayland and not self.show_window else []),
                         "--window-position=50,50" if self.show_window
                         else "--window-position=-32000,-32000",
                         # Keep timers and rendering at full speed while the
@@ -412,6 +414,8 @@ class TurnstileSolver(ProviderFlowBrowser):
                     ],
                 )
                 self._tab = await self._browser.get("about:blank")
+                if self._wayland and not self.show_window:
+                    await self._minimize(self._tab)
                 return
             except Exception as e:
                 self._browser = None
@@ -545,6 +549,16 @@ class TurnstileSolver(ProviderFlowBrowser):
         logger.info("TurnstileSolver: page loaded on an allowed origin")
         return tab
 
+    async def _minimize(self, tab):
+        # nodriver's set_window_state("minimized") restores the window first.
+        # Request only the state change to avoid flashing a full-size window.
+        try:
+            window_id, _ = await tab.get_window()
+            bounds = cdp.browser.Bounds(window_state=cdp.browser.WindowState.MINIMIZED)
+            await tab.send(cdp.browser.set_window_bounds(window_id, bounds=bounds))
+        except Exception as exc:
+            logger.warning("Could not minimize verification browser (%s)", type(exc).__name__)
+
     async def _ask_user(self, tab):
         """Bring the (normally off-screen) window in front of the user so they
         can complete a check that didn't pass on its own."""
@@ -568,7 +582,9 @@ class TurnstileSolver(ProviderFlowBrowser):
             return
         self._revealed = False
         try:
-            if not self.show_window:
+            if self._wayland and not self.show_window:
+                await self._minimize(tab)
+            elif not self.show_window:
                 await tab.set_window_state(left=-32000, top=-32000, width=500, height=550, state="normal")
         except Exception as e:
             logger.warning("TurnstileSolver: could not hide the window (%s)",

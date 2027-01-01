@@ -186,6 +186,26 @@ def test_symlink_and_owned_force():
     assert not path.exists() and task.status == "Pending" and task.output_id is None
 
 
+def test_restart_keep_partial_reserves_new_file():
+    win, task, path = single("keep-partial", True)
+    task.status = "Error"
+    task.segmented = True
+    task.downloaded_bytes = 8
+    checkpoint = Path(state_path(str(path)))
+    checkpoint.write_bytes(b"checkpoint")
+    win.workers[task.uid] = (task, None)
+    win.restart_keep_partial()
+    assert task.filepath == str(path)
+    win.workers.clear()
+    win.restart_keep_partial()
+    assert path.read_bytes() == b"original" and checkpoint.read_bytes() == b"checkpoint"
+    assert task.status == "Pending" and not task.segmented and task.downloaded_bytes == 0
+    assert task.output_id and Path(task.filepath) != path and Path(task.filepath).read_bytes() == b""
+    restored = app.DownloadTask.from_dict(task.to_dict())
+    reserve_destination(restored)
+    assert restored.filepath == task.filepath and restored.output_id == task.output_id
+
+
 if __name__ == "__main__":
     for test in [v for k, v in globals().items() if k.startswith("test_")]:
         test()

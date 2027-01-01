@@ -134,6 +134,37 @@ def add_task(win, name, folder, status, link=None):
     return task
 
 
+def test_link_box_resize_paste_and_inline_actions():
+    win = window()
+    try:
+        win.show()
+        qt.processEvents()
+        height = win.text_links.height()
+        win.queue_splitter.setSizes([330, 180])
+        qt.processEvents()
+        assert win.text_links.height() > height + 50
+        assert len({b.y() for b in (win.start_btn, win.copy_log_btn,
+                                    win.copy_links_btn, win.delete_btn)}) == 1
+        win.text_links.setPlainText("https://example.invalid/1\n")
+        qt.clipboard().setText("\r\nhttps://example.invalid/2\r\n\r\n")
+        win.paste_from_clipboard()
+        qt.clipboard().setText("https://example.invalid/3\n")
+        QTest.keyClick(win.text_links, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
+        assert win.text_links.toPlainText() == "\n".join(
+            f"https://example.invalid/{i}" for i in range(1, 4))
+        assert win.text_links.textCursor().atEnd()
+        path = "/home/example/Downloads/PlatinumSpoon"
+        dialog = app.SettingsDialog({"default_save_dir": path}, win)
+        dialog.tabs.setCurrentIndex(1)
+        dialog.show()
+        qt.processEvents()
+        assert dialog.dir_input.width() > dialog.dir_input.fontMetrics().horizontalAdvance(path) + 20
+        assert dialog.dir_input.toolTip() == path
+        dialog.close()
+    finally:
+        win.deleteLater()
+
+
 def test_clear_completed_skips_rows_awaiting_filter_refresh():
     win = window()
     task = add_task(win, "late.zip", "late", "Downloading")
@@ -145,7 +176,7 @@ def test_clear_completed_skips_rows_awaiting_filter_refresh():
     win.deleteLater()
 
 
-def test_clear_completed_menu_keeps_files_and_unfinished_entries():
+def test_clear_completed_buttons_keep_files_and_unfinished_entries():
     win = window()
     try:
         done = add_task(win, "show.zip", "mixed", "Completed")
@@ -163,22 +194,22 @@ def test_clear_completed_menu_keeps_files_and_unfinished_entries():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"keep")
         win.queue_search_input.setText("show")
-        button = next(b for b in win.findChildren(app.QPushButton) if b.text() == "Clear Done")
-        assert button.menu() is not None
-        completed, all_done = button.menu().actions()
+        completed, all_done = win.clear_completed_btn, win.clear_finished_btn
+        assert completed.menu() is None and all_done.menu() is None
+        assert all_done.text() == "Clear Completed and Cancelled (Entire Queue)"
         assert completed.text() == "Clear Completed"
         with patch.object(win, "trigger_history_save") as save:
-            completed.trigger()
+            completed.click()
             save.assert_called_once()
-            completed.trigger()
+            completed.click()
             save.assert_called_once()
         assert win.tasks == [hidden, cancelled, paused, failed, busy, update]
         assert win.tree.topLevelItemCount() == 1
         assert win.queue_filter_count_label.text() == "5 of 6 shown"
         win.reset_queue_filters()
-        completed.trigger()
+        completed.click()
         assert win.tasks == [cancelled, paused, failed, busy, update]
-        all_done.trigger()
+        all_done.click()
         assert win.tasks == [paused, failed, busy]
         for task in (done, extracted, cancelled):
             assert Path(task.filepath).read_bytes() == b"keep"

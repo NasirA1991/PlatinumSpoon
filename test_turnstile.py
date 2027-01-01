@@ -111,6 +111,37 @@ def test_transient_browser_errors_are_detected():
             RuntimeError(message)), message
 
 
+def test_wayland_browser_visibility():
+    import asyncio
+    from unittest.mock import AsyncMock, Mock
+
+    async def exercise(show):
+        tab = AsyncMock()
+        tab.get_window.return_value = (123, None)
+        browser = AsyncMock()
+        browser.get.return_value = tab
+        start = AsyncMock(return_value=browser)
+        with tempfile.TemporaryDirectory() as profile, patch.object(sys, "platform", "linux"), \
+                patch.dict(os.environ, XDG_SESSION_TYPE="wayland"), \
+                patch.object(nodriver, "start", start, create=True), \
+                patch.object(cf_turnstile.cdp, "browser", Mock(), create=True) as api:
+            solver = cf_turnstile.TurnstileSolver(profile_dir=profile, show_window=show)
+            await solver._start_with_retries("fixture")
+            assert ("--start-minimized" in start.call_args.kwargs["browser_args"]) == (not show)
+            assert tab.send.await_count == (0 if show else 1)
+            tab.bring_to_front.assert_not_awaited()
+            await solver._ask_user(tab)
+            tab.bring_to_front.assert_awaited_once()
+            await solver._user_done(tab)
+            assert tab.send.await_count == (0 if show else 2)
+            if not show:
+                api.Bounds.assert_called_with(window_state=api.WindowState.MINIMIZED)
+                assert tab.set_window_state.call_args.kwargs["state"] == "normal"
+
+    asyncio.run(exercise(False))
+    asyncio.run(exercise(True))
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

@@ -227,7 +227,8 @@ class SegmentedDownload:
                  should_stop=None, on_progress=None, bytes_per_second=0, timeout=30,
                  limiter=None, sequential_partial=False,
                  validator=None, source_url=None, probe_meta=None, expected_total=0,
-                 expected_output_id=None):
+                 expected_output_id=None, check_resume=None):
+        self._check_resume = check_resume
         self.url, self.path, self.total = url, path, total
         self._expected_output_id = expected_output_id
         self._expected_total = int(expected_total or 0)
@@ -288,6 +289,11 @@ class SegmentedDownload:
         # the first worker's 206 response can atomically bind (or mark UNVALIDATED).
         if self.validator.state is ValidatorState.UNBOUND and pm.etag is None:
             return
+        if (has_bytes and self._check_resume and pm.etag and pm.etag == self.validator.etag):
+            self.validator = self._check_resume(
+                self.validator, [(s.start, s.pos) for s in self.segments], pm.final_url)
+            if self.should_stop():
+                return
         self.validator = bind_or_verify(
             self.validator,
             status=pm.status,
@@ -705,6 +711,8 @@ class SegmentedDownload:
     def run(self):
         os.makedirs(os.path.dirname(os.path.abspath(self.path)) or ".", exist_ok=True)
         self._load_state()
+        if self._check_resume and self.should_stop():
+            return False
         # Sparse also for a partial file a single-connection run left behind.
         reserved = self._expected_output_id is not None or self._checkpoint_output_id is not None
         mode = "r+b" if reserved or os.path.exists(self.path) else "xb"

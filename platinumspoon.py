@@ -66,7 +66,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtGui import (
     QAction, QActionGroup, QDesktopServices, QIcon, QPixmap, QColor, QBrush, 
     QKeySequence, QPalette, QPainter, QLinearGradient, QPen, QFont,
-    QPainterPath, QShortcut
+    QPainterPath, QShortcut, QTextCursor
 )
 from PyQt6.QtCore import (
     Qt, QTimer, QUrl, QEvent, QRectF, QSize, QPointF, QDate, pyqtSignal,
@@ -628,7 +628,7 @@ from segmented import (
 from remote_validator import (
     RemoteFileChanged, bind_or_verify, get_header, if_range_value,
     load_transfer_meta, meta_path as transfer_meta_path, parse_strong_etag,
-    remove_owned_meta, response_final_url, save_transfer_meta,
+    remove_owned_meta, response_final_url, save_transfer_meta, source_id, target_id,
 )
 
 CURRENT_VERSION = "v1.9.0"
@@ -1217,11 +1217,14 @@ class SettingsDialog(QDialog):
         default_dir = self.current_settings.get(
             "default_save_dir", download_directory())
         self.dir_input = QLineEdit(default_dir)
+        self.dir_input.setToolTip(default_dir)
+        self.dir_input.textChanged.connect(self.dir_input.setToolTip)
         browse_btn = QPushButton("Browse...")
         browse_btn.clicked.connect(self.browse_dir)
         dir_layout.addWidget(self.dir_input)
         dir_layout.addWidget(browse_btn)
-        downloads_layout.addRow("Default Save Directory:", dir_layout)
+        downloads_layout.addRow(QLabel("Default Save Directory:"))
+        downloads_layout.addRow(dir_layout)
 
         self.workers_spinbox = QSpinBox()
         self.workers_spinbox.setRange(1, 10)
@@ -1254,8 +1257,8 @@ class SettingsDialog(QDialog):
         self.show_solver_checkbox.setChecked(
             self.current_settings.get("show_solver_browser", False))
         self.show_solver_checkbox.setToolTip(
-            "Show the browser window that solves Cloudflare checks for FuckingFast and "
-            "DataNodes. Off: it runs off-screen. Applies the next time it starts.")
+            "Keep the browser visible. When off, it opens in the background until "
+            "a check needs your attention. Applies on the next browser launch.")
         downloads_layout.addRow("Show the CAPTCHA browser window:", self.show_solver_checkbox)
 
         self.extract_checkbox = QCheckBox()
@@ -1287,6 +1290,9 @@ class SettingsDialog(QDialog):
         button_box.accepted.connect(self.accept)
         button_box.rejected.connect(self.reject)
         layout.addWidget(button_box)
+        width = self.dir_input.fontMetrics().horizontalAdvance(default_dir) + 200
+        available = self.screen().availableGeometry()
+        self.resize(min(max(760, width), available.width() - 32), self.sizeHint().height() + 16)
 
     def browse_dir(self):
         folder = QFileDialog.getExistingDirectory(
@@ -1742,6 +1748,7 @@ class DownloadTask:
         self.output_id = None
         self.segmented = False
         self.resume_requested = False
+        self.resume_check_percent = None
 
         # Stable per-instance id: survives restart (persisted) and uniquely
         # identifies this task even when two tasks share the same link.
@@ -2314,7 +2321,7 @@ class MainWindow(QMainWindow):
         # Left Bento Card: Target Directory & Quick Ingest
         left_card = QFrame()
         left_card.setObjectName("bentoCard")
-        left_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        left_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         left_layout = QVBoxLayout(left_card)
         left_layout.setContentsMargins(10, 6, 10, 6)
         left_layout.setSpacing(6)
@@ -2344,9 +2351,9 @@ class MainWindow(QMainWindow):
             "Paste file links, public Gofile folder links or direct download URLs.\n"
             "Use Scan Web Page to find links on a page.")
         self.text_links.setAcceptRichText(False)
-        self.text_links.setFixedHeight(77)
+        self.text_links.setMinimumHeight(77)
         self.text_links.installEventFilter(self)
-        left_layout.addWidget(self.text_links)
+        left_layout.addWidget(self.text_links, 1)
 
         dir_row = QHBoxLayout()
         dir_row.setSpacing(6)
@@ -2438,7 +2445,18 @@ class MainWindow(QMainWindow):
         top_grid.setStretchFactor(1, 35)
         top_grid.setSizes([650, 350])
 
-        main_layout.addWidget(top_grid, stretch=0)
+        self.queue_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.queue_splitter.setChildrenCollapsible(False)
+        self.queue_splitter.setHandleWidth(8)
+        self.queue_splitter.addWidget(top_grid)
+        queue_panel = QWidget()
+        queue_layout = QVBoxLayout(queue_panel)
+        queue_layout.setContentsMargins(0, 0, 0, 0)
+        self.queue_splitter.addWidget(queue_panel)
+        self.queue_splitter.handle(1).setToolTip("Drag to resize the link box and queue")
+        self.queue_splitter.setStretchFactor(0, 0)
+        self.queue_splitter.setStretchFactor(1, 1)
+        main_layout.addWidget(self.queue_splitter, 1)
 
         # Queue search & status filter row. Compact and keyboard friendly:
         # Ctrl+F focuses the search, Esc clears it, Reset restores every
@@ -2493,7 +2511,7 @@ class MainWindow(QMainWindow):
         manage = QPushButton("Manage Queue")
         manage.clicked.connect(self.manage_queue)
         filter_row.addWidget(manage)
-        main_layout.addLayout(filter_row)
+        queue_layout.addLayout(filter_row)
 
         # 2. MAIN QUEUE TREE
         self.tree = ReorderableTreeWidget()
@@ -2560,11 +2578,12 @@ class MainWindow(QMainWindow):
         self.tree.itemClicked.connect(self.handle_item_clicked)
         self.tree.itemSelectionChanged.connect(self.handle_item_selection_changed)
         self.tree.order_changed.connect(self._on_tree_order_changed)
-        main_layout.addWidget(self.tree, stretch=1)
+        queue_layout.addWidget(self.tree, stretch=1)
+        self.queue_splitter.setSizes([top_grid.minimumSizeHint().height(), 400])
 
         # 3. ACTION CONTROLS BAR
         action_layout = QHBoxLayout()
-        action_layout.setSpacing(8)
+        action_layout.setSpacing(5)
         
         self.select_all_btn = QPushButton("Select All")
         self.select_all_btn.clicked.connect(self.toggle_select_all)
@@ -2595,11 +2614,6 @@ class MainWindow(QMainWindow):
         self.force_redownload_btn.clicked.connect(self.force_redownload_selected)
         action_layout.addWidget(self.force_redownload_btn)
 
-        action_layout.addStretch()
-        main_layout.addLayout(action_layout)
-        action_layout = QHBoxLayout()
-        action_layout.setSpacing(8)
-
         self.copy_log_btn = QPushButton("Copy Error Details")
         self.copy_log_btn.clicked.connect(self.copy_selected_error_log)
         action_layout.addWidget(self.copy_log_btn)
@@ -2612,8 +2626,11 @@ class MainWindow(QMainWindow):
         self.delete_btn.clicked.connect(self.delete_selected)
         action_layout.addWidget(self.delete_btn)
         
-        action_layout.addStretch()
-        
+        for index in range(action_layout.count()):
+            action_layout.itemAt(index).widget().setStyleSheet("padding-left: 6px; padding-right: 6px;")
+        main_layout.addLayout(action_layout)
+        action_layout = QHBoxLayout()
+
         self.extract_checkbox = QCheckBox("Auto-Extract")
         self.extract_checkbox.setChecked(self.settings.get("extract_after_download", False))
         action_layout.addWidget(self.extract_checkbox)
@@ -2625,16 +2642,17 @@ class MainWindow(QMainWindow):
             self.handle_auto_shutdown_toggle)
         action_layout.addWidget(self.auto_shutdown_checkbox)
         
-        clear_btn = QPushButton("Clear Done")
-        clear_btn.setToolTip(
-            "Clear Completed respects queue filters and keeps updates. "
-            "Both options keep your files on disk.")
-        clear_menu = QMenu(clear_btn)
-        clear_menu.addAction("Clear Completed", self.clear_completed)
-        clear_menu.addAction("Clear Completed and Cancelled (Entire Queue)", self.clear_finished)
-        clear_btn.setMenu(clear_menu)
-        action_layout.addWidget(clear_btn)
-        
+        action_layout.addStretch()
+        self.clear_completed_btn = QPushButton("Clear Completed")
+        self.clear_completed_btn.setToolTip(
+            "Remove visible completed and extracted downloads. Keep updates and files on disk.")
+        self.clear_completed_btn.clicked.connect(self.clear_completed)
+        action_layout.addWidget(self.clear_completed_btn)
+        self.clear_finished_btn = QPushButton("Clear Completed and Cancelled (Entire Queue)")
+        self.clear_finished_btn.setToolTip(
+            "Include hidden rows, cancelled extractions and completed updates. Keep files on disk.")
+        self.clear_finished_btn.clicked.connect(self.clear_finished)
+        action_layout.addWidget(self.clear_finished_btn)
         main_layout.addLayout(action_layout)
 
     def keyPressEvent(self, event):
@@ -2744,6 +2762,8 @@ class MainWindow(QMainWindow):
             menu.addAction("Install Update", self.install_selected_update)
         menu.addSeparator()
         menu.addAction("[R] Retry", self.retry_selected)
+        if any(self._can_restart_partial(t) for t in self.get_selected_tasks()):
+            menu.addAction("Restart and Keep Partial", self.restart_keep_partial)
         menu.addAction("[F] Force Redownload", self.force_redownload_selected)
         menu.addAction("Copy Direct Link", self.copy_selected_direct_link)
         menu.addAction("Copy All Direct Links", self.copy_all_direct_links)
@@ -3276,11 +3296,7 @@ class MainWindow(QMainWindow):
         try:
             with open(file_path, 'r', encoding='utf-8') as f:
                 content = f.read()
-                current_text = self.text_links.toPlainText()
-                if current_text.strip():
-                    self.text_links.setText(current_text + "\n" + content)
-                else:
-                    self.text_links.setText(content)
+                self._append_links(content)
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to read file:\n{e}")
 
@@ -4131,12 +4147,15 @@ class MainWindow(QMainWindow):
         if not text and mime_data.hasText():
             text = mime_data.text()
 
-        if text:
-            current_text = self.text_links.toPlainText()
-            if current_text.strip():
-                self.text_links.setText(current_text + "\n" + text)
-            else:
-                self.text_links.setText(text)
+        self._append_links(text)
+
+    def _append_links(self, text):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if not lines:
+            return
+        existing = self.text_links.toPlainText().rstrip()
+        self.text_links.setPlainText("\n".join(([existing] if existing else []) + lines))
+        self.text_links.moveCursor(QTextCursor.MoveOperation.End)
 
     def scan_web_page(self, url=None):
         """Ask for a page URL, fetch it in the background and list its links."""
@@ -4177,10 +4196,7 @@ class MainWindow(QMainWindow):
                 self, "Scan Web Page",
                 "No supported download links were found on that page.")
             return
-        existing = self.text_links.toPlainText().strip()
-        addition = "\n".join(links)
-        self.text_links.setPlainText(
-            addition if not existing else f"{existing}\n{addition}")
+        self._append_links("\n".join(links))
         QMessageBox.information(
             self, "Scan Web Page",
             f"Found {len(links)} supported link(s). Review them in the link "
@@ -4643,6 +4659,31 @@ class MainWindow(QMainWindow):
     def _offer_archive_repair(self, tasks, result, before):
         report_verification(self, tasks, result, before, automatic=True)
 
+    def _can_restart_partial(self, task):
+        return (task.uid not in self.workers and not task.is_update and not task.verifying_archive
+                and task.output_id and task.status in ("Error", "Paused", "Cancelled", "CAPTCHA Timeout"))
+
+    def restart_keep_partial(self):
+        """Claim a different destination and leave all previous files alone."""
+        for task in self.get_selected_tasks():
+            if not self._can_restart_partial(task):
+                continue
+            try:
+                os.makedirs(task.save_dir, exist_ok=True)
+                self._keep_partial_and_restart(task)
+            except OSError as exc:
+                task.status = "Error"
+                task.error_message = format_error_message(exc)
+                continue
+            task._dl_url = task._dl_cookies = task._dl_user_agent = None
+            task.retry_count = 0
+            task.cancel_flag = task.pause_flag = False
+            task.error_message = ""
+            task.status = "Pending"
+            self.extracted_folders.discard(task.save_dir)
+            self.watch_for_auto_shutdown(task)
+        self.trigger_history_save()
+
     def force_redownload_selected(self):
         tasks_to_redownload = self.get_selected_tasks()
         if not tasks_to_redownload:
@@ -4843,6 +4884,9 @@ class MainWindow(QMainWindow):
                 task.tree_item.setToolTip(SOURCE_COL, f"Source: {label}")
             verified = bool(task.verified_set) and task.status in ("Completed", "Extracted")
             display = task.status + (" ✓" if verified else "")
+            checking = task.resume_check_percent
+            if checking is not None and task.status == "Downloading":
+                display = f"Checking partial {checking}%"
             task.tree_item.setText(2, "Verifying..." if task.verifying_archive else display)
             # Apply word wrap to the tooltip text to avoid very long horizontal lines
             if "Error" in task.status and task.error_message:
@@ -5570,6 +5614,85 @@ class MainWindow(QMainWindow):
             self.extracted_folders.discard(save_dir)
             self.trigger_history_save()
 
+    def _check_host_resume(self, task, url, headers, current, total, ranges,
+                           final_url, *, cookies=None):
+        """Recheck every saved byte before trusting a refreshed host URL.
+
+        An ETag is scoped to its resource. The same ETag and length alone
+        cannot authorize combining bytes from different download targets.
+        """
+        if (not current or not current.verified or not current.etag or not total
+                or not current.target_id or current.target_id == target_id(final_url)
+                or task.is_update or task._dl_url != url or url == task.link
+                or current.source_id != source_id(task.link)
+                or default_registry().lookup(task.link).resolution_kind is ResolutionKind.DIRECT):
+            return current
+
+        try:
+            return self._verify_saved_ranges(task, url, headers, current, total, ranges,
+                                             final_url, cookies)
+        finally:
+            task.resume_check_percent = None
+
+    def _verify_saved_ranges(self, task, url, headers, current, total, ranges, final_url, cookies):
+        checked = 0
+        saved_size = sum(stop - start for start, stop in ranges)
+        task.resume_check_percent = 0
+
+        def mismatch():
+            raise RemoteFileChanged(
+                "Could not verify saved bytes against the refreshed link. Your partial file was kept.")
+
+        stamp = file_stamp(task.filepath)
+        require_destination(task.filepath, task.output_id, stamp)
+        refreshed = None
+        with open(task.filepath, "rb") as saved:
+            info = os.fstat(saved.fileno())
+            if (info.st_dev, info.st_ino) != stamp[:2]:
+                raise DestinationChanged("The download destination changed.")
+            for start, stop in ranges:
+                if start == stop:
+                    continue
+                if self._stopped(task):
+                    return current
+                request_headers = {**headers, "Range": f"bytes={start}-{stop - 1}",
+                                   "If-Range": current.etag, "Accept-Encoding": "identity"}
+                if cookies is None:
+                    req = urllib.request.Request(url, headers=request_headers)
+                    response = urllib.request.urlopen(req, timeout=30)
+                else:
+                    response = self._session_request(
+                        "GET", url, headers=request_headers, cookies=cookies, stream=True, timeout=30)
+                with contextlib.closing(response) as r:
+                    status = r.status if cookies is None else r.status_code
+                    if (status != 206 or encoded_body(r.headers)
+                            or parse_content_range(get_header(r.headers, "Content-Range") or "")
+                            != (start, stop - 1, total)):
+                        mismatch()
+                    refreshed = bind_or_verify(
+                        refreshed, status=status, headers=r.headers,
+                        source_url=task.link, final_url=response_final_url(r, url))
+                    if (refreshed.etag != current.etag or not refreshed.target_id
+                            or refreshed.target_id != target_id(final_url)):
+                        mismatch()
+                    saved.seek(start)
+                    left = stop - start
+                    chunks = (iter(lambda: r.read(65536), b"") if cookies is None
+                              else r.iter_content(chunk_size=65536))
+                    for chunk in chunks:
+                        if self._stopped(task):
+                            return current
+                        self.limiter.consume(len(chunk))
+                        if len(chunk) > left or saved.read(len(chunk)) != chunk:
+                            mismatch()
+                        left -= len(chunk)
+                        checked += len(chunk)
+                        task.resume_check_percent = checked * 100 // saved_size
+                    if left:
+                        mismatch()
+        require_destination(task.filepath, task.output_id, stamp)
+        return refreshed or current
+
     def _download_direct_file(self, task, url=None):
         """Download a plain, direct URL via urllib (stdlib), with resume,
         pause/cancel and progress. Used for app updates and providers whose
@@ -5617,6 +5740,22 @@ class MainWindow(QMainWindow):
                 )
             legacy_partial = bool(initial_size > 0 and stored_validator is None)
             sent_if_range = False
+            if (initial_size and stored_total and stored_validator and stored_validator.verified
+                    and task._dl_url == url and url != task.link
+                    and stored_validator.target_id != target_id(url)):
+                try:
+                    probe = probe_metadata(url, headers)
+                except OSError as exc:
+                    if isinstance(exc, urllib.error.HTTPError):
+                        exc.close()
+                    probe = None  # A rejected probe must not block a normal ranged GET.
+                if (probe and probe.accepts_ranges and probe.total == stored_total
+                        and probe.etag == stored_validator.etag):
+                    stored_validator = self._check_host_resume(
+                        task, url, headers, stored_validator, stored_total,
+                        [(0, initial_size)], probe.final_url)
+                if self._stopped(task):
+                    return
             req = urllib.request.Request(url, headers=headers)
             if initial_size > 0:
                 req.add_header("Range", f"bytes={initial_size}-")
@@ -5965,6 +6104,8 @@ class MainWindow(QMainWindow):
                 on_progress=on_progress, limiter=self.limiter, sequential_partial=sequential,
                 validator=seq_validator, source_url=task.link, probe_meta=probe_meta,
                 expected_total=seq_total, expected_output_id=task.output_id,
+                check_resume=lambda current, ranges, final_url: self._check_host_resume(
+                    task, url, headers, current, total, ranges, final_url),
             ).run()
         except RangeIgnored as e:
             task.speed = 0
@@ -6183,6 +6324,13 @@ class MainWindow(QMainWindow):
             legacy_partial = bool(initial_size > 0 and stored_validator is None)
             task.total_bytes = total_size or stored_total
 
+            if (initial_size and stored_validator and head_has_length and total_size == stored_total
+                    and parse_strong_etag(get_header(head_headers, "ETag")) == stored_validator.etag):
+                stored_validator = self._check_host_resume(
+                    task, dl_url, headers, stored_validator, stored_total,
+                    [(0, initial_size)], head_final_url, cookies=cookies)
+                if self._stopped(task):
+                    return
             if head_has_length and initial_size > 0 and initial_size == total_size:
                 can_complete = True
                 if stored_validator is not None:

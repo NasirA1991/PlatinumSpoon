@@ -65,7 +65,7 @@ Opening a DLC container requires an internet connection. PlatinumSpoon sends a k
 | Find one entry quickly | Type in the **Search** box above the list (**Ctrl+F**) or pick a status from the dropdown next to it. **Esc** clears the search; **Reset** clears both. |
 | Take a break | Click **Pause** and wait for **Paused** before clicking **Start / Resume**. Some servers restart from zero. |
 | Recover after an error | Select the failed file and click **Retry**. **Force Redownload** lists files to delete separately from files to keep. If the existing file belongs to another download or ownership is unknown, the new download can use a numbered name. |
-| Remove entries | **Clear Done → Clear Completed** removes completed and extracted downloads matching the current filters. It keeps cancelled entries and update installers. Choose **Clear Completed and Cancelled (Entire Queue)** to include cancelled entries, completed updates and hidden rows. Both options keep files on disk. Pause or cancel active work and wait for it to stop before deleting. **Delete** lists the selected files by folder. **Remove from queue** keeps the files. The disk option permanently deletes only the files or progress records listed in the **Disk option** column. **Queue only** leaves existing files alone. If the files change during review, check the selection again. Skipping confirmation only removes queue entries. |
+| Remove entries | **Clear Completed** removes completed and extracted downloads matching the current filters. It keeps cancelled entries and update installers. Choose **Clear Completed and Cancelled (Entire Queue)** to include cancelled entries, completed updates and hidden rows. Both options keep files on disk. Pause or cancel active work and wait for it to stop before deleting. **Delete** lists the selected files by folder. **Remove from queue** keeps the files. The disk option permanently deletes only the files or progress records listed in the **Disk option** column. **Queue only** leaves existing files alone. If the files change during review, check the selection again. Skipping confirmation only removes queue entries. |
 | Change the order | Drag rows, or click a column heading to sort and click again to reverse it. |
 | Find the files | Right-click and choose **Open Folder**. |
 | Copy a link | After a download starts, right-click and choose **Copy Direct Link**. **Copy Links** copies every resolved URL in the queue. These links can expire or grant temporary access. Keep them private. |
@@ -100,6 +100,10 @@ The status dropdown next to it shows only tasks in one state, with live counts:
 | **Errors** | Failed downloads, CAPTCHA timeouts and extraction errors. |
 
 **Reset** clears both at once. While a filter is active, matching folders open automatically and groups without matches are hidden; clearing the filters brings back the previous expansion state and queue order.
+
+Drag the divider above the queue search field to give the link box more room.
+
+After reopening the app, use **Start / Resume**. If a host issues a new download address, **Checking partial** means the app is comparing the saved ranges against the new address before continuing. This can use as much bandwidth as downloading those ranges again. If the check fails, right-click the stopped download and choose **Restart and Keep Partial** to start from zero under a new name. The old file and its progress records stay on disk.
 
 Filtering changes what is shown, nothing else. Checkmarks, the queue order and running downloads are untouched, and queue actions apply only to the rows you can see: a checked entry hidden by a filter is not started, paused, cancelled, retried, redownloaded or deleted until it is visible again. **Clear Completed** follows the filters. **Clear Completed and Cancelled (Entire Queue)** and **Copy Links** apply to the whole queue. Reset the filters before dragging rows to reorder them.
 

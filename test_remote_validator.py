@@ -2018,6 +2018,148 @@ def test_session_fresh_head_zero_get_positive_and_strict_resume_totals():
         win.close()
 
 
+def test_host_resume_after_reopen():
+    import re
+    import segmented
+
+    data = b"abcdefghijkl"
+    requests = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("ETag", '"same"')
+            self.end_headers()
+
+        def do_GET(self):
+            match = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            start, end = int(match[1]), int(match[2] or len(data) - 1)
+            requests.append((start, end))
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{len(data)}")
+            self.send_header("Content-Length", str(end + 1 - start))
+            self.send_header("ETag", '"same"')
+            self.end_headers()
+            self.wfile.write(data[start:end + 1])
+
+    base, server = _serve_handler(Handler)
+    try:
+        for mode in ("session", "segmented", "direct"):
+            for changed in (False, True):
+                with tempfile.TemporaryDirectory() as root, patch("platinumspoon.get_history_path",
+                                                                 return_value=os.path.join(root, "queue.json")):
+                    app, win = _make_window()
+                    host = "fuckingfast.co" if mode == "session" else "filekeeper.net"
+                    task = app.DownloadTask(f"https://{host}/file.zip", root, "test")
+                    os.makedirs(task.save_dir)
+                    win._reserve(task)
+                    path = Path(task.filepath)
+                    validator = rv.bind_or_verify(None, status=206, headers={"ETag": '"same"'},
+                                                  source_url=task.link, final_url=base + "/old")
+                    task.segmented = mode == "segmented"
+                    partial = data[:4] + (b"\0" * 4 + data[8:10] if task.segmented else b"")
+                    if changed:
+                        partial = partial[:-1] + b"!"
+                    path.write_bytes(partial)
+                    if task.segmented:
+                        meta = Path(segmented.state_path(task.filepath))
+                        meta.write_text(json.dumps(dict(output_id=task.output_id, total=len(data),
+                            segments=[[0, 8, 4], [8, 12, 10]], validator=validator.to_dict())))
+                    else:
+                        rv.save_transfer_meta(task.filepath, task.output_id, validator, len(data))
+                        meta = Path(rv.meta_path(task.filepath))
+                    before = meta.read_bytes()
+                    task.status = "Downloading"
+                    win.add_task_to_ui(task)
+                    win.settings["close_to_tray"] = False
+                    win.close()
+                    app, win = _make_window()
+                    try:
+                        task, = win.tasks
+                        assert task.status == "Paused"
+                        task.pause_flag = False
+                        win.settings["max_connections"] = 1
+                        win.settings["auto_retry_errors"] = False
+                        requests.clear()
+                        task._dl_url = base + "/new"
+                        if mode == "session":
+                            win._download_session_file(task, task._dl_url)
+                        else:
+                            win._download_direct_file(task, task._dl_url)
+                        if changed:
+                            assert task.status == "Error" and "RemoteFileChanged" in task.error_message
+                            assert path.read_bytes() == partial and meta.read_bytes() == before
+                        else:
+                            assert task.status == "Completed", (mode, task.error_message)
+                            assert path.read_bytes() == data and not meta.exists()
+                            assert (0, 3) in requests
+                            if mode == "segmented":
+                                assert (8, 9) in requests and (4, 7) in requests and (10, 11) in requests
+                            else:
+                                assert (4, 11) in requests
+                    finally:
+                        win.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_failed_host_probe_keeps_normal_resume():
+    app, win = _make_window()
+    try:
+        win.settings["max_connections"] = 1
+        with tempfile.TemporaryDirectory() as root:
+            task = app.DownloadTask("https://filekeeper.net/file.zip", root, "test")
+            os.makedirs(task.save_dir)
+            win._reserve(task)
+            task._dl_url = "https://example.invalid/redirect"
+            path = Path(task.filepath)
+            path.write_bytes(b"abc")
+            target = "https://example.invalid/stable"
+            validator = rv.bind_or_verify(None, status=200, headers={"ETag": '"same"'},
+                                          source_url=task.link, final_url=target)
+            rv.save_transfer_meta(task.filepath, task.output_id, validator, 6)
+            body = Mock(status=206, headers={"ETag": '"same"', "Content-Range": "bytes 3-5/6"})
+            body.geturl.return_value = target
+            body.read.side_effect = [b"def", b""]
+            with patch.object(app, "probe_metadata", side_effect=OSError("probe refused")), \
+                    patch.object(app.urllib.request, "urlopen", return_value=body):
+                win._download_direct_file(task, task._dl_url)
+            assert task.status == "Completed" and path.read_bytes() == b"abcdef"
+    finally:
+        win.close()
+
+
+def test_pause_during_segmented_recheck_keeps_checkpoint():
+    import segmented
+    with tempfile.TemporaryDirectory() as root:
+        path = Path(root, "test.bin")
+        path.write_bytes(b"abc")
+        source = "https://filekeeper.net/file.zip"
+        old = rv.bind_or_verify(None, status=206, headers={"ETag": '"same"'},
+                                source_url=source, final_url="https://example.invalid/old")
+        meta = Path(segmented.state_path(str(path)))
+        meta.write_text(json.dumps(dict(total=6, segments=[[0, 6, 3]], validator=old.to_dict())))
+        before = meta.read_bytes()
+        paused = threading.Event()
+
+        def stop(current, ranges, final_url):
+            paused.set()
+            return current
+
+        url = "https://example.invalid/new"
+        probe = segmented.ProbeResult(6, True, etag='"same"', final_url=url, status=206)
+        result = segmented.SegmentedDownload(
+            url, str(path), 6, source_url=source, probe_meta=probe,
+            check_resume=stop, should_stop=paused.is_set).run()
+        assert paused.is_set() and result is False
+        assert path.read_bytes() == b"abc" and meta.read_bytes() == before
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:
