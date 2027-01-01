@@ -37,6 +37,7 @@ New profiles use your system Downloads folder. Change **Save To** to choose anot
 | --- | --- |
 | A list of URLs | Paste one per line, check for duplicates, then click **Add to Queue**. |
 | Links copied from a web page | Click **Paste Clipboard**, review the box and keep one URL per line. Click **Add to Queue**. |
+| A FitGirl PrivateBin paste | Paste the complete HTTPS address, including the part after `#`, into **Add Links** or **Scan Web Page**. A temporary headless browser reads the paste. Supported hosts go straight into the queue once. Gofile folders open the file picker. Downloads wait for **Start / Resume**. |
 | A page listing downloads | Click **Scan Web Page**, enter the address and review the results. Click **Add to Queue**. The scanner may miss links loaded by scripts. |
 | A text, HTML or DLC file | Drop the file onto the window or use **File → Import Links from File**. This adds items directly to the queue and skips URLs already queued. Multiple packages can create several batches. |
 

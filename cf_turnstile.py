@@ -654,6 +654,48 @@ class TurnstileSolver(ProviderFlowBrowser):
                 work.cancel()
             await asyncio.gather(work, return_exceptions=True)
 
+    def read_isolated_page(self, url, reader, interrupted):
+        """Run on the scanner thread, separate from interactive CAPTCHA tabs."""
+        async def scan():
+            candidates = find_browsers()
+            if not candidates:
+                raise RuntimeError("No scan browser available")
+            with tempfile.TemporaryDirectory(
+                    prefix="platinumspoon-scan-", ignore_cleanup_errors=True) as profile:
+                browser = await nodriver.start(
+                    headless=True, user_data_dir=profile, browser_executable_path=candidates[0],
+                    browser_args=["--no-first-run", "--no-default-browser-check",
+                                  "--disable-background-networking"])
+                try:
+                    await browser.send(cdp.browser.set_download_behavior("deny"))
+                    tab = await browser.get(url)
+
+                    async def evaluate(script):
+                        return await _evaluate(tab, script, return_by_value=True)
+
+                    return await reader(evaluate)
+                finally:
+                    result = browser.stop()
+                    if inspect.isawaitable(result):
+                        await result
+
+        async def run():
+            job = asyncio.create_task(asyncio.wait_for(scan(), timeout=40))
+            try:
+                while not job.done():
+                    if interrupted() or self._stop_requested:
+                        return []
+                    await asyncio.wait([job], timeout=0.2)
+                return job.result()
+            finally:
+                if not job.done():
+                    job.cancel()
+                    await asyncio.gather(job, return_exceptions=True)
+
+        if interrupted() or self._stop_requested:
+            return []
+        return asyncio.run(run())
+
     def run_provider_flow(self, link, flow, notify=None, expected_domains=()):
         """Run one provider page flow under the shared browser lock/loop.
 

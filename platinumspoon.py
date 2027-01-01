@@ -611,6 +611,7 @@ from host_providers import (
 from host_providers.browser_adapter import request_with_safe_redirects
 import dlc as dlc_mod
 import linkfiles
+from paste_page import PasteScanError, is_paste_url, scan_paste
 import user_stats
 from extraction import list_archive, is_extracted, run_with_progress, ExtractionCancelled
 from transfer import (
@@ -914,6 +915,13 @@ def format_error_message(error, max_length=160):
     return f"{error_type}: {text}"
 
 
+class LinkEditor(QTextEdit):
+    links_pasted = pyqtSignal(object)
+
+    def insertFromMimeData(self, source):
+        self.links_pasted.emit(source)
+
+
 class WebpageLinkScraperThread(QThread):
     """Fetch a web page in the background and pull out supported links."""
 
@@ -925,8 +933,10 @@ class WebpageLinkScraperThread(QThread):
         ".mp3", ".flac", ".torrent",
     )
 
-    def __init__(self, target_url, parent=None, registry=None):
+    def __init__(self, target_url, parent=None, registry=None, browser=None):
         super().__init__(parent)
+        self.browser = browser
+        self.hosts_only = is_paste_url(target_url)
         self.target_url = target_url
         self.registry = registry
 
@@ -944,15 +954,19 @@ class WebpageLinkScraperThread(QThread):
     def run(self):
         scraper = None
         try:
-            scraper = curl_requests.Session(
-                impersonate="chrome", discard_cookies=True)
-            res = request_with_safe_redirects(
-                scraper, "GET", self.target_url, headers={}, cookies={},
-                timeout=20)
-            if res.status_code != 200:
-                self.scrape_failed.emit(f"Server returned HTTP {res.status_code}")
+            page_links = scan_paste(self.target_url, self.browser, self.isInterruptionRequested)
+            if page_links is None:
+                scraper = curl_requests.Session(
+                    impersonate="chrome", discard_cookies=True)
+                res = request_with_safe_redirects(
+                    scraper, "GET", self.target_url, headers={}, cookies={},
+                    timeout=20)
+                if res.status_code != 200:
+                    self.scrape_failed.emit(f"Server returned HTTP {res.status_code}")
+                    return
+                page_links = linkfiles.extract_urls(res.text)
+            if self.isInterruptionRequested():
                 return
-            page_links = linkfiles.extract_urls(res.text)
             registry = self.registry or default_registry()
             supported = []
             for link in page_links:
@@ -960,14 +974,25 @@ class WebpageLinkScraperThread(QThread):
                     provider = registry.lookup(link)
                 except UnsupportedLink:
                     continue
-                if provider is registry.direct \
-                        and not self._looks_like_download(link):
-                    continue
+                if provider is registry.direct:
+                    if self.hosts_only:
+                        # A registered share host can also serve direct file paths.
+                        origin = urllib.parse.urlsplit(link)._replace(path="/", query="", fragment="")
+                        if registry.lookup(origin.geturl()) is registry.direct:
+                            continue
+                    elif not self._looks_like_download(link):
+                        continue
                 supported.append(link)
             self.links_found.emit(supported)
+        except PasteScanError as exc:
+            if not self.isInterruptionRequested():
+                self.scrape_failed.emit(str(exc))
         except Exception as e:
-            self.scrape_failed.emit(redact_sensitive_text(str(e)))
+            if not self.isInterruptionRequested():
+                self.scrape_failed.emit("Could not read the paste." if self.hosts_only
+                                        else redact_sensitive_text(str(e)))
         finally:
+            self.target_url = None
             if scraper is not None:
                 try:
                     scraper.close()
@@ -2081,7 +2106,12 @@ class MainWindow(QMainWindow):
         self.settings["column_widths"] = col_widths
         save_settings(self.settings)
         offpeak.allow_sleep()
+        scanner = getattr(self, "scraper_thread", None)
+        if scanner is not None and scanner.isRunning():
+            scanner.requestInterruption()
         self.turnstile_solver.stop()
+        if scanner is not None and scanner.isRunning():
+            scanner.wait()
         event.accept()
 
     def remember_window_geometry(self):
@@ -2344,7 +2374,8 @@ class MainWindow(QMainWindow):
         left_header.addWidget(paste_btn)
         left_layout.addLayout(left_header)
 
-        self.text_links = QTextEdit()
+        self.text_links = LinkEditor()
+        self.text_links.links_pasted.connect(self._paste_links)
         self.text_links.setAcceptDrops(False)  # let file drops reach the window
         self.text_links.setPlaceholderText("Paste download links here, one per line.")
         self.text_links.setToolTip(
@@ -4129,9 +4160,12 @@ class MainWindow(QMainWindow):
             self.dir_input.setText(os.path.abspath(folder))
 
     def paste_from_clipboard(self):
-        clipboard = QApplication.clipboard()
-        mime_data = clipboard.mimeData()
-        
+        self._paste_links(QApplication.clipboard().mimeData())
+
+    def _paste_links(self, mime_data):
+        if mime_data is None:
+            return
+
         text = ""
         if mime_data.hasHtml():
             # If the clipboard contains HTML, extract href links
@@ -4147,7 +4181,10 @@ class MainWindow(QMainWindow):
         if not text and mime_data.hasText():
             text = mime_data.text()
 
-        self._append_links(text)
+        if is_paste_url(text.strip()):
+            self.scan_web_page(text.strip())
+        else:
+            self._append_links(text)
 
     def _append_links(self, text):
         lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -4178,16 +4215,38 @@ class MainWindow(QMainWindow):
                 "Enter a web page address starting with http:// or https://.")
             return
         thread = getattr(self, "scraper_thread", None)
-        if thread is not None and thread.isRunning():
+        if thread is not None or self._folder_cancel is not None:
+            self.statusBar().showMessage("Finish the current scan or folder import first.", 5000)
             return
 
         self.scan_webpage_btn.setEnabled(False)
         self.scan_webpage_btn.setText("Scanning...")
-        self.scraper_thread = WebpageLinkScraperThread(url, self, self.registry)
-        self.scraper_thread.links_found.connect(self._process_scanned_web_links)
+        self.scraper_thread = WebpageLinkScraperThread(
+            url, self, self.registry, self.turnstile_solver)
+        self.scraper_thread.links_found.connect(
+            self._queue_paste_links if self.scraper_thread.hosts_only else self._process_scanned_web_links)
         self.scraper_thread.scrape_failed.connect(self._on_web_scan_failed)
         self.scraper_thread.finished.connect(self._reset_web_scan_button)
         self.scraper_thread.start()
+
+    def _queue_paste_links(self, links):
+        if not links:
+            self._process_scanned_web_links([])
+            return
+        save_dir = download_directory(self.dir_input.text())
+        existing = {task.link for task in self.tasks}
+        fresh = [link for link in dict.fromkeys(links) if link not in existing]
+        if not fresh:
+            self.statusBar().showMessage("All links from this paste are already queued.", 5000)
+            return
+        folder = dlc_mod.safe_folder_name(self._suggest_folder_name(fresh[0])[:100], "Paste")
+        sources = self._link_sources(fresh)
+        files = [(link, None, None, "") for link, provider in sources if provider is None]
+        self._queue_files(files, save_dir, folder)
+        self.statusBar().showMessage(f"Added {len(files)} files from the paste.", 5000)
+        folders = [(link, provider) for link, provider in sources if provider is not None]
+        if folders:
+            self._read_shared_folders(folders, save_dir, preserve_input=True)
 
     def _process_scanned_web_links(self, links):
         links = list(dict.fromkeys(links))
@@ -4219,12 +4278,12 @@ class MainWindow(QMainWindow):
         if thread is not None:
             thread.deleteLater()
 
-    def _read_shared_folders(self, sources, save_dir):
+    def _read_shared_folders(self, sources, save_dir, *, preserve_input=False):
         if self._folder_cancel is not None:
             return
         cancel = threading.Event()
         self._folder_cancel = cancel
-        self._folder_input = self.text_links.toPlainText()
+        self._folder_input = None if preserve_input else self.text_links.toPlainText()
         self._folder_save_dir = save_dir
         self.add_btn.setEnabled(False)
         progress = QProgressDialog("Reading shared files…", "Cancel", 0, 0, self)
@@ -4304,6 +4363,17 @@ class MainWindow(QMainWindow):
             task.total_bytes = size or 0
             self.add_task_to_ui(task)
 
+    def _link_sources(self, links):
+        sources = []
+        for link in dict.fromkeys(links):
+            try:
+                provider = self.registry.lookup(link)
+            except UnsupportedLink:
+                provider = None
+            can_list = getattr(provider, "can_list_files", None)
+            sources.append((link, provider if can_list and can_list(link) else None))
+        return sources
+
     def add_links(self):
         text = self.text_links.toPlainText().strip()
         if not text:
@@ -4315,14 +4385,13 @@ class MainWindow(QMainWindow):
             
         save_dir = download_directory(self.dir_input.text())
         
-        sources = []
-        for link in dict.fromkeys(links):
-            try:
-                provider = self.registry.lookup(link)
-            except UnsupportedLink:
-                provider = None
-            can_list = getattr(provider, "can_list_files", None)
-            sources.append((link, provider if can_list and can_list(link) else None))
+        if len(links) == 1 and is_paste_url(links[0]):
+            self.scan_web_page(links[0])
+            return
+        if any(is_paste_url(link) for link in links):
+            QMessageBox.information(self, "Scan Web Page", "Paste each private paste link separately.")
+            return
+        sources = self._link_sources(links)
         if any(provider for _, provider in sources):
             self._read_shared_folders(sources, save_dir)
             return
