@@ -20,7 +20,10 @@ qt = QApplication.instance() or QApplication([])
 
 
 def window(*names):
-    with patch.object(app.MainWindow, "show_warning_dialog"):
+    # A prior dialog can process a delayed queue save while its worker runs.
+    # Each fixture must contain only the tasks requested by this test.
+    with patch.object(app.MainWindow, "show_warning_dialog"), \
+            patch.object(app.MainWindow, "load_tasks_from_history"):
         win = app.MainWindow()
     for timer in (win.timer, win.manager_timer, win.sched_timer):
         timer.stop()
@@ -100,6 +103,7 @@ def test_success_dialog_and_mixed_results():
 
 def test_cancel_stops_the_worker():
     win = window("cancel.zip")
+    assert [task.filename for task in win.tasks] == ["cancel.zip"]
     win.tasks[0].status = "Completed"
     stopped = []
 
