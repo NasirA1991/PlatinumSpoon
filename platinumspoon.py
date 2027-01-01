@@ -916,6 +916,28 @@ def format_error_message(error, max_length=160):
     return f"{error_type}: {text}"
 
 
+class QueueToolbar(QWidget):
+    """Keep the original single row whenever both groups fit."""
+    def __init__(self, actions, options):
+        super().__init__()
+        self.row = QHBoxLayout(self)
+        self.row.setContentsMargins(0, 0, 0, 0)
+        self.row.addLayout(actions)
+        self.row.addLayout(options)
+        self.actions, self.options = actions, options
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def minimumSizeHint(self):
+        return self.actions.minimumSize().expandedTo(self.options.minimumSize())
+
+    def resizeEvent(self, event):
+        width = self.actions.sizeHint().width() + self.options.sizeHint().width() + self.row.spacing()
+        direction = QHBoxLayout.Direction
+        self.row.setDirection(direction.LeftToRight if event.size().width() >= width
+                              else direction.TopToBottom)
+        super().resizeEvent(event)
+
+
 class LinkEditor(QTextEdit):
     links_pasted = pyqtSignal(object)
 
@@ -2691,8 +2713,9 @@ class MainWindow(QMainWindow):
         
         for index in range(action_layout.count()):
             action_layout.itemAt(index).widget().setStyleSheet("padding-left: 6px; padding-right: 6px;")
-        main_layout.addLayout(action_layout)
+        actions = action_layout
         action_layout = QHBoxLayout()
+        action_layout.addStretch()
 
         self.extract_checkbox = QCheckBox("Auto-Extract")
         self.extract_checkbox.setChecked(self.settings.get("extract_after_download", False))
@@ -2705,18 +2728,14 @@ class MainWindow(QMainWindow):
             self.handle_auto_shutdown_toggle)
         action_layout.addWidget(self.auto_shutdown_checkbox)
         
-        action_layout.addStretch()
-        self.clear_completed_btn = QPushButton("Clear Completed")
-        self.clear_completed_btn.setToolTip(
-            "Remove visible completed and extracted downloads. Keep updates and files on disk.")
-        self.clear_completed_btn.clicked.connect(self.clear_completed)
-        action_layout.addWidget(self.clear_completed_btn)
-        self.clear_finished_btn = QPushButton("Clear Completed and Cancelled (Entire Queue)")
-        self.clear_finished_btn.setToolTip(
-            "Include hidden rows, cancelled extractions and completed updates. Keep files on disk.")
-        self.clear_finished_btn.clicked.connect(self.clear_finished)
-        action_layout.addWidget(self.clear_finished_btn)
-        main_layout.addLayout(action_layout)
+        self.clear_btn = QPushButton("Clear Done")
+        self.clear_btn.setToolTip("Remove finished queue entries. Both options keep files on disk.")
+        clear_menu = QMenu(self.clear_btn)
+        clear_menu.addAction("Clear Completed", self.clear_completed)
+        clear_menu.addAction("Clear Completed and Cancelled (Entire Queue)", self.clear_finished)
+        self.clear_btn.setMenu(clear_menu)
+        action_layout.addWidget(self.clear_btn)
+        main_layout.addWidget(QueueToolbar(actions, action_layout))
 
     def keyPressEvent(self, event):
         if self.queue_search_input.hasFocus() or event.modifiers() != Qt.KeyboardModifier.NoModifier:

@@ -194,22 +194,22 @@ def test_clear_completed_buttons_keep_files_and_unfinished_entries():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"keep")
         win.queue_search_input.setText("show")
-        completed, all_done = win.clear_completed_btn, win.clear_finished_btn
-        assert completed.menu() is None and all_done.menu() is None
+        assert win.clear_btn.text() == "Clear Done"
+        completed, all_done = win.clear_btn.menu().actions()
         assert all_done.text() == "Clear Completed and Cancelled (Entire Queue)"
         assert completed.text() == "Clear Completed"
         with patch.object(win, "trigger_history_save") as save:
-            completed.click()
+            completed.trigger()
             save.assert_called_once()
-            completed.click()
+            completed.trigger()
             save.assert_called_once()
         assert win.tasks == [hidden, cancelled, paused, failed, busy, update]
         assert win.tree.topLevelItemCount() == 1
         assert win.queue_filter_count_label.text() == "5 of 6 shown"
         win.reset_queue_filters()
-        completed.click()
+        completed.trigger()
         assert win.tasks == [cancelled, paused, failed, busy, update]
-        all_done.click()
+        all_done.trigger()
         assert win.tasks == [paused, failed, busy]
         for task in (done, extracted, cancelled):
             assert Path(task.filepath).read_bytes() == b"keep"
