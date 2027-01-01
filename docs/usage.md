@@ -110,6 +110,16 @@ Filtering changes what is shown, nothing else. Checkmarks, the queue order and r
 
 **Extract Now** needs the whole batch for multipart archives. If a batch includes hidden files, the app lists the affected batches and asks before including those files. Cancel to leave every batch untouched. Automatic extraction continues independently of filters.
 
+### Extract and delete one by one
+
+For limited disk space, enable **Extract & Delete One by One** above the queue and confirm the warning. This option starts off on each launch. It serializes downloads and takes precedence over Auto-Extract. Use a fresh batch folder because extraction can overwrite existing output. It applies to downloads started in this mode, including scheduled downloads. Updates and previously completed archives are excluded.
+
+Standalone ZIP and RAR files are removed after successful extraction. For a split RAR such as `demo.part01.rar`, install `unrar` and queue all parts. One running extractor reads the volumes in order. The app removes each consumed volume when the extractor asks for the next one. You still need room for the extracted files and the current volume.
+
+**Keep PlatinumSpoon running until the final volume finishes.** You can pause the next download. Closing the app, cancelling extraction, or a failure later in the set can require downloading all earlier parts again. A failed volume stays on disk. Use **Retry** after freeing disk space, or **Force Redownload** to replace a damaged volume. Password-protected archives, old `.r00` sets and split 7-Zip archives are unsupported in this mode.
+
+Adapted from [SilverSpoon PR #68](https://github.com/billysams21/SilverSpoon/pull/68).
+
 ### Extract archives
 
 Put every part of one archive in a fresh batch folder. For example, add `photos.part1.rar` and `photos.part2.rar` together. Enable **Auto-Extract** before the batch finishes, or right-click and choose **Extract Now** once all parts are present.

@@ -611,6 +611,7 @@ from host_providers import (
 from host_providers.browser_adapter import request_with_safe_redirects
 import dlc as dlc_mod
 import linkfiles
+from stepwise import StepRunner, find_unrar
 from paste_page import PasteScanError, is_paste_url, scan_paste
 import user_stats
 from extraction import list_archive, is_extracted, run_with_progress, ExtractionCancelled
@@ -1774,6 +1775,7 @@ class DownloadTask:
         self.segmented = False
         self.resume_requested = False
         self.resume_check_percent = None
+        self.stepwise = False
 
         # Stable per-instance id: survives restart (persisted) and uniquely
         # identifies this task even when two tasks share the same link.
@@ -1974,6 +1976,10 @@ class MainWindow(QMainWindow):
         self.settings = load_settings(lambda message: self.statusBar().showMessage(message, 15000))
         self.limiter = BandwidthLimiter(bandwidth_bytes(self.settings))
         self.workers = {}
+        self._step_extracting = None
+        self.step_runner = StepRunner(
+            tools=lambda: (find_unrar(), self._find_extractor()[2]),
+            save=self.trigger_history_save)
         self._history_save_timer = QTimer(self)
         self._history_save_timer.setSingleShot(True)
         self._history_save_timer.timeout.connect(lambda: save_history(self.tasks))
@@ -2092,6 +2098,24 @@ class MainWindow(QMainWindow):
                 self._tray_notice_shown = True
             return
 
+        if self._step_extracting:
+            QMessageBox.information(self, "Extraction in Progress",
+                                    "Wait for this volume to finish or cancel extraction before closing.")
+            event.ignore()
+            return
+        if self.step_runner.open_sets():
+            self.manager_timer.stop()
+            reply = QMessageBox.warning(
+                self, "Unfinished Split Archive",
+                "Closing will stop unrar. Earlier volumes have already been deleted. "
+                "You will need to download from part 1 again. Close anyway?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if reply != QMessageBox.StandardButton.Yes:
+                self.manager_timer.start()
+                event.ignore()
+                return
+        self.step_runner.close()
         if self._folder_cancel is not None:
             self._folder_cancel.set()
         self.manager_timer.stop()
@@ -2218,8 +2242,10 @@ class MainWindow(QMainWindow):
 
     def exit_application(self):
         self._force_exit = True
+        if not self.close():
+            self._force_exit = False
+            return
         self.tray_icon.hide()
-        self.close()
         app = QApplication.instance()
         if app is not None:
             app.quit()
@@ -2539,6 +2565,12 @@ class MainWindow(QMainWindow):
             QKeySequence(QKeySequence.StandardKey.Find), self)
         self.find_queue_shortcut.activated.connect(self.focus_queue_search)
 
+        self.step_checkbox = QCheckBox("Extract && Delete One by One")
+        self.step_checkbox.setToolTip(
+            "Download, extract and remove each archive in turn. Split RARs require unrar.")
+        self.step_checkbox.clicked.connect(self._toggle_step_mode)
+        self._step_enabled = False
+        filter_row.addWidget(self.step_checkbox)
         manage = QPushButton("Manage Queue")
         manage.clicked.connect(self.manage_queue)
         filter_row.addWidget(manage)
@@ -4667,6 +4699,8 @@ class MainWindow(QMainWindow):
                 self.watch_for_auto_shutdown(task)
 
     def _pause_task(self, task):
+        if task.uid == self._step_extracting:
+            return
         task.resume_requested = False
         if (task.uid in self.workers and not task.cancel_flag
                 and task.status not in ("Completed", "Error", "CAPTCHA Timeout")):
@@ -4692,6 +4726,12 @@ class MainWindow(QMainWindow):
 
     def retry_selected(self):
         for task in self.get_selected_tasks():
+            if (task.uid not in self.workers and self._step_enabled
+                    and task.stepwise and task.status.startswith("Extract Error")):
+                task.status = "Pending"
+                task.cancel_flag = task.pause_flag = False
+                task.error_message = ""
+                continue
             if task.uid not in self.workers and task.status in ("Error", "CAPTCHA Timeout"):
                 task.status = "Pending"
                 task.error_message = ""
@@ -4707,6 +4747,8 @@ class MainWindow(QMainWindow):
 
     def restart_download(self, task):
         """Only after a confirmed removal or a successful repair backup."""
+        self.step_runner.restart(task)
+        task.stepwise = False
         task.verified_set = None
         task._dl_url = task._dl_cookies = task._dl_user_agent = None
         task.retry_count = 0
@@ -5166,6 +5208,9 @@ class MainWindow(QMainWindow):
         """Schedule shutdown once an armed queue has completely settled."""
         if (
             self.workers
+            or self.step_runner.open_sets()
+            or (self._step_enabled and any(
+                t.stepwise and t.status == "Completed" and StepRunner.handles(t) for t in self.tasks))
             or getattr(self, "_manual_checks", None)
             or getattr(self, "_reviewing_repair", False)
             or not self.auto_shutdown_checkbox.isChecked()
@@ -5196,7 +5241,7 @@ class MainWindow(QMainWindow):
         # the brief interval after a batch completes but before extraction
         # starts. A batch with a failed download is not extractable and must
         # not hold shutdown open forever.
-        if self.extract_checkbox.isChecked():
+        if self.extract_checkbox.isChecked() and not self._step_enabled:
             folders = {}
             for task in self.tasks:
                 folders.setdefault(task.save_dir, []).append(task)
@@ -5243,12 +5288,84 @@ class MainWindow(QMainWindow):
                 f"{format_error_message(e)}"
             )
 
+    def _toggle_step_mode(self, enabled):
+        if enabled:
+            warning = (
+                "Download one file at a time and permanently delete each ZIP or RAR "
+                "after extraction? Existing extracted files can be overwritten.\n\n"
+                "Split RARs require unrar. Each consumed part is deleted before the "
+                "whole set can be checked. Closing the app or a later extraction "
+                "failure can require downloading the entire set again.\n\n"
+                "This applies to new downloads this session, including scheduled work.")
+            if not find_unrar():
+                warning += "\n\nNo unrar found. Split RARs cannot be extracted on this system."
+            if QMessageBox.warning(
+                    self, "Extract and Delete One by One", warning,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+                self.step_checkbox.setChecked(False)
+                return
+        elif self.step_runner.open_sets() or self._step_extracting:
+            QMessageBox.information(self, "Extraction in Progress",
+                                    "Finish the current archive before turning this mode off.")
+            self.step_checkbox.setChecked(True)
+            return
+        if not enabled:
+            for task in self.tasks:
+                task.stepwise = False
+        self._step_enabled = enabled
+        self.extract_checkbox.setEnabled(not enabled)
+
+    def _run_step_download(self, task):
+        self._run_worker(task)
+        # Only an explicitly opted-in, successful transfer can authorize
+        # extraction. Paused, failed and restored rows carry no such grant.
+        task.stepwise = task.status == "Completed" and not task.is_update
+
+    def _dispatch_step(self):
+        if self.workers or self._manual_checks or any(t.verifying_archive for t in self.tasks):
+            return
+        self.step_runner.drop_missing(self.tasks)
+        action = self.step_runner.next_action(self.tasks)
+        if not action:
+            return
+        kind, task = action
+        if kind == "extract":
+            if self._shared_destination(task):
+                task.status = "Extract Error"
+                task.error_message = "Multiple tasks share this file. Archive kept."
+                return
+            self._notify_task_if_new(task)
+            task.cancel_flag = False
+            task.extract_progress = None
+            task.status = "Extracting..."
+            self._step_extracting = task.uid
+            target = self.step_runner.extract
+        else:
+            task.stepwise = False
+            task.error_message = ""
+            task.status = "Starting..."
+            target = self._run_step_download
+        thread = threading.Thread(target=target, args=(task,), daemon=True)
+        self.workers[task.uid] = (task, thread)
+        try:
+            thread.start()
+        except RuntimeError:
+            self.workers.pop(task.uid)
+            self._step_extracting = None
+            task.status = "Error"
+            task.error_message = "Could not start the worker."
+
     def download_manager(self):
         """GUI-thread dispatch. Only release a slot after the worker exits."""
         for uid, (task, thread) in list(self.workers.items()):
             if thread.is_alive():
                 continue
             del self.workers[uid]
+            if uid == self._step_extracting:
+                self._step_extracting = None
+                self.trigger_history_save()
+                continue
             if task.cancel_flag:
                 task.status = "Cancelled"
             elif task.pause_flag and task.status != "Completed":
@@ -5257,11 +5374,16 @@ class MainWindow(QMainWindow):
             task.resume_requested = False
             self.trigger_history_save()
 
+        if self._step_enabled:
+            self._dispatch_step()
+            return
+
         for task in self.tasks:
             if len(self.workers) >= self.max_workers:
                 break
             if task.status != "Pending" or task.uid in self.workers:
                 continue
+            task.stepwise = False
             task.status = "Starting..."
             thread = threading.Thread(target=self._run_worker, args=(task,), daemon=True)
             self.workers[task.uid] = (task, thread)
@@ -5309,6 +5431,9 @@ class MainWindow(QMainWindow):
         self.trigger_history_save()
 
     def manual_extract_selected(self):
+        if self._step_enabled:
+            QMessageBox.information(self, "Extraction", "Turn off one-by-one mode for manual extraction.")
+            return
         selected_tasks = self.get_selected_tasks()
         if not selected_tasks:
             QMessageBox.information(self, "No Selection", "Select one or more tasks to extract.")
