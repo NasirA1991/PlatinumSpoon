@@ -2,6 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v1.9.0] - 2026-12-29
+
+### Downloads and queue
+
+- Added desktop support for Gofile, FileDitch, FilesYard and Yandex Disk. Paste a public Gofile share link to choose files from nested folders. Selected files save together in one batch.
+- Search by filename or folder, filter by status and use **Manage Queue** to reorder batches or individual files with undo.
+- Set a shared bandwidth limit in KB/s. Existing limits keep their original rate.
+
+### Archive checks and file safety
+
+- **Verify Integrity** checks for missing parts, truncated files and damaged archives. A checkmark identifies verified downloads. When the damaged part can be identified, you can back it up and redownload just that file.
+- Enable verification before **Auto-Extract** to catch problems before unpacking. **Extract Now** asks before including hidden files and prevents duplicate extraction jobs.
+- **Delete** and **Force Redownload** check file ownership and detect changes made during confirmation. If a server rejects a resume request without a size header, the app keeps the partial and retries under a numbered name.
+- Queue history and settings have recovery copies. An invalid queue entry no longer prevents other downloads from loading.
+
+### Desktop and browser
+
+- Added Nord, Pine and Linen themes, improved keyboard focus and contrast, and made the controls fit narrower windows. Find the tutorial under **Help**.
+- **Open Folder** uses your desktop file manager. **Reset Defaults** uses your system Downloads folder.
+- Added Chromium installation checks, isolated temporary browser profiles and quicker cancellation while resolving links. Fixed stalled browser checks and downloads with HTTP compression.
+
+See the [user guide](docs/usage.md) for the new controls and recovery options.
+
 ## [v1.8.1] - 2026-12-27
 
 ### Download fixes

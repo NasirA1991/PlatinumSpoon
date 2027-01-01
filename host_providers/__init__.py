@@ -23,7 +23,10 @@ from .datanodes import DATANODES, DataNodesProvider
 from .direct import DIRECT, DirectProvider
 from .filekeeper import (FILEKEEPER, FileKeeperProvider, ResolveError,
                          parse_countdown, resolve_form_link)
+from .fileditch import FILEDITCH, FileDitchProvider
+from .filesyard import FILESYARD, FilesYardProvider
 from .fuckingfast import FUCKINGFAST, FuckingFastProvider
+from .gofile import GOFILE, GofileProvider
 from .naming import filename_from_content_disposition, filename_from_link
 from .registry import ProviderRegistry
 from .types import (BrowserUnavailable, BrowserService, FileUnavailable,
@@ -31,6 +34,7 @@ from .types import (BrowserUnavailable, BrowserService, FileUnavailable,
                     ProviderTimeout, ResolutionKind, ResolvedLink,
                     TransferMode, TransientProviderError, UnsupportedLink,
                     WorkerContext, ensure_declared_mode)
+from .yandex import YANDEX, YandexProvider
 
 __all__ = [
     "DEFAULT_PROVIDERS",
@@ -43,6 +47,10 @@ __all__ = [
     "FuckingFastProvider", "FUCKINGFAST",
     "DataNodesProvider", "DATANODES",
     "BzzhrProvider", "BZZHR",
+    "GofileProvider", "GOFILE",
+    "FileDitchProvider", "FILEDITCH",
+    "FilesYardProvider", "FILESYARD",
+    "YandexProvider", "YANDEX",
     # contract types
     "ResolutionKind", "TransferMode", "ResolvedLink", "WorkerContext",
     "Provider", "BrowserService", "ensure_declared_mode",
@@ -56,11 +64,15 @@ __all__ = [
 
 # The explicit registration list (decision 4): the single source of truth
 # every facade view derives from. Order matters only for the derived legacy
-# tuples, which must keep their historical values:
-#   RESOLVER_HOSTS            = ("fuckingfast.co", "datanodes.to", "bzzhr.to")
+# tuples, in registration order:
+#   RESOLVER_HOSTS            = the browser hosts plus Gofile, FileDitch,
+#                               FilesYard
 #   FORM_HOSTS                = ("filekeeper.net",)
-#   DIRECT_AFTER_SOLVE_HOSTS  = ("bzzhr.to",)
-DEFAULT_PROVIDERS = (FUCKINGFAST, DATANODES, BZZHR, FILEKEEPER)
+#   DIRECT_AFTER_SOLVE_HOSTS  = BZZHR, FileDitch and FilesYard
+DEFAULT_PROVIDERS = (
+    FUCKINGFAST, DATANODES, BZZHR, FILEKEEPER,
+    GOFILE, FILEDITCH, FILESYARD, YANDEX,
+)
 
 _DEFAULT_REGISTRY = None
 

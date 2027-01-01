@@ -10,10 +10,12 @@ import sys
 import tempfile
 import threading
 
+import browser_health
 import nodriver
 import nodriver.cdp as cdp
 
-from host_providers.browser_adapter import (ProviderFlowBrowser,
+from host_providers.browser_adapter import (CancellableFlow, ProviderFlowBrowser,
+                                            is_transient_browser_error as _is_transient_browser_error,
                                             UnexpectedNavigationOrigin,
                                             scope_cookies)
 from host_providers.registry import host_matches
@@ -187,41 +189,17 @@ class _BrowserPageSession:
         return scope_cookies(raw_cookies, destination_url)
 
 
-_TRANSIENT_BROWSER_ERROR_MARKERS = (
-    "no close frame received or sent",
-    "event loop is closed",
-    "target closed",
-    "browser closed",
-    "connection closed",
-    "websocket",
-    "web socket",
-    "session closed",
-    "tab crashed",
-    "failed to connect to browser",
-)
-
-
-def _is_transient_browser_error(exc):
-    """True for browser/CDP disconnects where a fresh browser can retry."""
-    text = str(exc).casefold()
-    return any(marker in text for marker in _TRANSIENT_BROWSER_ERROR_MARKERS)
-
-
-def find_browsers():
+def _browser_candidates():
     """Return the Playwright Chromium shipped beside the application, or fall back to system browsers during dev."""
-    app_dir = (
-        os.path.dirname(os.path.abspath(sys.executable))
-        if getattr(sys, "frozen", False)
-        else os.path.dirname(os.path.abspath(__file__))
-    )
+    root = str(browser_health.bundle_root())
     exe = "chrome.exe" if sys.platform == "win32" else "chrome"
-    browser_path = os.path.join(app_dir, "playwright-chromium", exe)
+    browser_path = os.path.join(root, exe)
     found = [browser_path] if os.path.isfile(browser_path) else []
 
     # macOS ships Chromium as an .app bundle inside the app's
     # playwright-chromium folder (see packaging/macos/build-app.sh).
     if sys.platform == "darwin":
-        mac_root = os.path.join(app_dir, "playwright-chromium")
+        mac_root = root
         for candidate in sorted(glob.glob(os.path.join(mac_root, "*.app", "Contents", "MacOS", "*"))):
             if os.path.isfile(candidate) and os.access(candidate, os.X_OK) and candidate not in found:
                 found.append(candidate)
@@ -273,23 +251,34 @@ def find_browsers():
             # Arch's brave-bin and the Brave snap install `brave`; the .deb/.rpm
             # packages install `brave-browser`.
             "brave", "brave-browser", "microsoft-edge", "microsoft-edge-stable",
+            "vivaldi", "vivaldi-stable", "opera",
         )),
         "/snap/bin/chromium",
         # Official Brave tarball installs live here without a PATH wrapper.
         "/opt/brave.com/brave/brave",
-        # macOS application bundles.
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-        "/Applications/Chromium.app/Contents/MacOS/Chromium",
-        "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-        "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-        os.path.expanduser("~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
     ]
-    
+    if sys.platform == "darwin":
+        for root in ("/Applications", os.path.expanduser("~/Applications")):
+            for name in ("Google Chrome", "Chromium", "Microsoft Edge",
+                         "Brave Browser", "Vivaldi", "Opera"):
+                system_paths.append(os.path.join(root, name + ".app", "Contents", "MacOS", name))
+
     for path in system_paths:
         if path and os.path.isfile(path) and path not in found:
             found.append(path)
             
     return found
+
+
+def browser_status():
+    try:
+        return browser_health.checked_browsers(_browser_candidates())
+    except OSError:
+        return [], ["unreadable browser installation"]
+
+
+def find_browsers():
+    return browser_status()[0]
 
 
 class TurnstileSolver(ProviderFlowBrowser):
@@ -307,9 +296,12 @@ class TurnstileSolver(ProviderFlowBrowser):
         self.show_window = show_window
         self._notify = None      # per resolution: notify(waiting_for_user: bool)
         self._revealed = False   # window currently shown for the user
-        self._profile_dir = profile_dir or os.path.join(
-            tempfile.gettempdir(), "platinumspoon_browser_profile"
-        )
+        self._temporary_profile = None
+        if not profile_dir:
+            self._temporary_profile = tempfile.TemporaryDirectory(
+                prefix="platinumspoon-browser-", ignore_cleanup_errors=True)
+            profile_dir = self._temporary_profile.name
+        self._profile_dir = profile_dir
         self._loop = None
         self._loop_thread = None
         self._browser = None
@@ -378,7 +370,10 @@ class TurnstileSolver(ProviderFlowBrowser):
     def _kill_stray_browsers(self):
         """Kill browser processes still holding this solver's profile folder
         (a failed start leaves one running, which makes the next start fail)."""
-        marker = os.path.basename(os.path.normpath(self._profile_dir))
+        # Never use a caller-supplied path as a process name pattern.
+        if self._temporary_profile is None:
+            return
+        marker = os.path.basename(self._temporary_profile.name)
         try:
             if sys.platform == "win32":
                 subprocess.run(
@@ -584,42 +579,64 @@ class TurnstileSolver(ProviderFlowBrowser):
     async def _resolve_provider_flow_async(self, link, flow, notify,
                                            expected_domains):
         async with self._browser_lock:
-            self._notify, self._revealed = notify, False
+            # Time spent waiting for another task does not use this budget.
+            budget = self.TOKEN_TIMEOUT * self.MAX_ATTEMPTS + self.USER_SOLVE_TIME + 120
+            return await asyncio.wait_for(
+                self._run_locked_flow(link, flow, notify, expected_domains), budget)
+
+    async def _run_locked_flow(self, link, flow, notify, expected_domains):
+        self._notify, self._revealed = notify, False
+        try:
             await self._ensure_browser()
             session = _BrowserPageSession(self, expected_domains)
-            try:
-                direct_url = await flow(session, link)
-            finally:
-                # Never leave the window on screen (a failure closes the browser).
-                if self._revealed and self._tab is not None:
-                    try:
-                        await self._user_done(self._tab)
-                    except Exception:
-                        pass
-                self._notify, self._revealed = None, False
+            direct_url = await flow(session, link)
+        finally:
+            # Never leave the window on screen (a failure closes the browser).
+            if self._revealed and self._tab is not None:
+                try:
+                    await asyncio.wait_for(self._user_done(self._tab), timeout=5)
+                except Exception:
+                    pass
+            self._notify, self._revealed = None, False
 
-            if not isinstance(direct_url, str):
-                direct_url = ""
-            session._tab = self._tab
-            user_agent = await session.user_agent()
-            cookies = await session.cookies_for(direct_url)
-            self._user_agent = user_agent
-            self._cookies = cookies
-            logger.info("TurnstileSolver: provider flow resolved")
+        if not isinstance(direct_url, str):
+            direct_url = ""
+        session._tab = self._tab
+        user_agent = await session.user_agent()
+        cookies = await session.cookies_for(direct_url)
+        self._user_agent = user_agent
+        self._cookies = cookies
+        logger.info("TurnstileSolver: provider flow resolved")
 
-            # Navigating back to about:blank cleans up the solver window visually
-            # and prevents the page from continuing to execute scripts or use RAM
-            # while waiting for the next link.
-            try:
-                if self._tab is not None:
-                    await self._tab.get("about:blank")
-            except Exception as e:
-                logger.warning(
-                    "TurnstileSolver: could not clear tab after solve (%s)",
-                    type(e).__name__)
+        # Navigating back to about:blank cleans up the solver window visually
+        # and prevents the page from continuing to execute scripts or use RAM
+        # while waiting for the next link.
+        try:
+            if self._tab is not None:
+                await asyncio.wait_for(self._tab.get("about:blank"), timeout=5)
+        except Exception as e:
+            logger.warning(
+                "TurnstileSolver: could not clear tab after solve (%s)",
+                type(e).__name__)
 
-            return {"direct_url": direct_url, "cookies": cookies,
-                    "user_agent": user_agent}
+        return {"direct_url": direct_url, "cookies": cookies,
+                "user_agent": user_agent}
+
+    async def _run_checked(self, operation, flow):
+        # Also interrupt lock waits, navigation and stalled driver calls.
+        if not isinstance(flow, CancellableFlow):
+            return await self._resolve_with_cleanup(operation)
+        flow.check_cancelled()
+        work = asyncio.create_task(self._resolve_with_cleanup(operation))
+        try:
+            while not work.done():
+                await asyncio.wait({work}, timeout=0.2)
+                flow.check_cancelled()
+            return await work
+        finally:
+            if not work.done():
+                work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
 
     def run_provider_flow(self, link, flow, notify=None, expected_domains=()):
         """Run one provider page flow under the shared browser lock/loop.
@@ -628,9 +645,9 @@ class TurnstileSolver(ProviderFlowBrowser):
         uses only the ``BrowserSession`` seam. Shared cleanup and the existing
         disconnect-only solver retry wrap every flow attempt.
         """
-        return self._submit(self._resolve_with_cleanup(
+        return self._submit(self._run_checked(
             lambda: self._resolve_provider_flow_async(
-                link, flow, notify, tuple(expected_domains))))
+                link, flow, notify, tuple(expected_domains)), flow))
 
     def get_direct_link(self, link, notify=None):
         """Compatibility wrapper for older callers.
@@ -720,6 +737,8 @@ class TurnstileSolver(ProviderFlowBrowser):
             except Exception:
                 pass
         self._loop = None
+        if self._temporary_profile is not None:
+            self._temporary_profile.cleanup()
 
     async def _stop_browser_async(self):
         if self._browser is not None:

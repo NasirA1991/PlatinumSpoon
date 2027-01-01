@@ -74,6 +74,17 @@ def atomic_write_json(path, payload):
             f.flush()
             os.fsync(f.fileno())
         os.replace(temp_path, path)
+        # Persist the rename as well as the file on supporting filesystems.
+        if hasattr(os, "O_DIRECTORY"):
+            try:
+                directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+            except OSError:
+                # Some filesystems do not support syncing a directory.
+                logging.debug("Directory sync unavailable after atomic save.")
     except Exception:
         try:
             os.unlink(temp_path)
@@ -172,11 +183,12 @@ def validate_settings(settings):
     import scheduler
 
     bounds = {"max_workers": (1, 10), "max_connections": (1, 16),
-              "captcha_timeout": (5, 120), "bandwidth_limit": (0, 1000)}
+              "captcha_timeout": (5, 120), "bandwidth_limit": (0, 1000),
+              "bandwidth_limit_bytes": (0, 1_048_576_000)}
     flags = {"extract_after_download", "auto_retry_errors", "show_solver_browser",
              "skip_delete_confirmation", "show_warning_dialog", "start_with_windows",
              "close_to_tray", "desktop_notifications", "arrange_reversed"}
-    choices = {"theme": ("Dark", "Light", "Navy", "Coffee", "Plum"),
+    choices = {"theme": ("Dark", "Light", "Navy", "Coffee", "Plum", "Nord", "Pine", "Linen"),
                "size_unit": ("Auto", "KB", "MB", "GB", "TB"),
                "arrange_by": ("File Name", "Folder", "Status", "Progress",
                               "Speed", "ETA", "Size", "Added", "None")}
@@ -224,6 +236,15 @@ def validate_settings(settings):
     return result
 
 
+def save_settings_copy(path, settings):
+    # Never revive an old installer prompt from a fallback copy.
+    copy = {k: v for k, v in settings.items() if k != "pending_update"}
+    try:
+        atomic_write_json(os.fspath(path) + ".recovery", copy)
+    except OSError:
+        logging.warning("Could not refresh settings recovery copy.")
+
+
 def persist_restore(settings_path, stats_path, settings, stats, old_settings):
     """Only change live state after both writes succeed."""
     atomic_write_json(settings_path, settings)
@@ -232,3 +253,4 @@ def persist_restore(settings_path, stats_path, settings, stats, old_settings):
     except OSError:
         atomic_write_json(settings_path, old_settings)
         raise
+    save_settings_copy(settings_path, settings)

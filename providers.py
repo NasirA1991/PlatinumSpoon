@@ -14,16 +14,21 @@ migration stage switches them:
 The host tuples are no longer independent lists: they are derived from the
 frozen default registry's provider metadata (resolution_kind /
 transfer_mode), so there is exactly one host list in the codebase. The
-derived values keep their historical contents:
+derived values cover every registered host in registration order:
 
-    RESOLVER_HOSTS           = ("fuckingfast.co", "datanodes.to", "bzzhr.to")
+    RESOLVER_HOSTS           = FuckingFast, DataNodes, BZZHR, Gofile,
+                               FileDitch and FilesYard domains
     FORM_HOSTS               = ("filekeeper.net",)
-    DIRECT_AFTER_SOLVE_HOSTS = ("bzzhr.to",)
+    DIRECT_AFTER_SOLVE_HOSTS = BZZHR, FileDitch and FilesYard domains
 
 Kept Qt-free (stdlib only): importing this module pulls in neither Qt, the
 browser solver, nor curl, and starts nothing.
 """
+from urllib.parse import urlsplit
+
 from host_providers import default_registry
+from host_providers.gofile import GOFILE
+from host_providers.registry import host_matches
 from host_providers.filekeeper import (ResolveError, parse_countdown,
                                        resolve_form_link)
 from host_providers.naming import (filename_from_content_disposition,
@@ -38,6 +43,10 @@ _SOURCE_LABELS = {
     "filekeeper": "FileKeeper",
     "bzzhr": "BZZHR",
     "direct": "Direct",
+    "gofile": "Gofile",
+    "fileditch": "FileDitch",
+    "filesyard": "FilesYard",
+    "yandex": "Yandex Disk",
 }
 
 
@@ -103,3 +112,14 @@ def source_label(link):
     if provider is None:
         return "Unknown"
     return _SOURCE_LABELS.get(provider.name, provider.name.replace("_", " ").title())
+
+
+def direct_error_hint(link, status):
+    """Explain a rejected storage link without guessing credentials or retrying it."""
+    if status in (401, 403):
+        parsed = urlsplit(link)
+        if (host_matches(parsed.hostname, GOFILE.domains[0])
+                and GOFILE.is_direct_download(parsed)):
+            return ("Gofile denied access to this storage link. Paste the original "
+                    "gofile.io/d/ share link so the browser can open a fresh session.")
+    return None

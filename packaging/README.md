@@ -32,7 +32,12 @@ any) must be `v<version>` or start with `v<version>-` (pre-release suffix).
 `scripts/check_versions.py` verifies the version sources and
 `scripts/release_notes.py` renders the release notes from `CHANGELOG.md`.
 
-On a `v*` tag the workflow also publishes `platinumspoon-bin` to the AUR when
+A tag such as `v1.9.0-rc1` creates a GitHub prerelease. The app and release
+notes show the full tag. Package filenames retain the base version, so keep
+preview and stable downloads in separate directories. The README and stable
+AUR package stay on the published stable release.
+
+On a stable `v<version>` tag the workflow also publishes `platinumspoon-bin` to the AUR when
 `vars.AUR_ENABLED == 'true'`. `platinumspoon-git` is published by
 `.github/workflows/aur-git.yml` on pushes to `main` under the same variable.
 

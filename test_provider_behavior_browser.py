@@ -759,6 +759,82 @@ def test_worker_reports_solving_captcha_during_silent_flow():
     assert _wait_solver_threads_gone(), "solver loop thread leaked"
 
 
+def test_cancel_at_first_probe_stops_browser_actions():
+    from host_providers import OperationCancelled
+    for url in (FF_LINK, DN_LINK, BZ_LINK, "https://fileditchfiles.st/fixture/demoFile/sample.rar"):
+        page = ScriptedPage([])
+        service = FlowRunnerService(page)
+        context = WorkerContext(should_cancel=lambda: bool(page.evaluate_calls), browser=service)
+        with ControlledClock().install():
+            try:
+                default_registry().lookup(url).resolve(url, context)
+            except OperationCancelled:
+                pass
+            else:
+                raise AssertionError("expected cancellation")
+        assert len(page.evaluate_calls) == 1 and not service.notifications
+        assert service.last_session.calls[-1][0] == "evaluate"
+
+
+def test_bounded_probes_and_disconnected_tabs():
+    from host_providers import TransientProviderError
+    for url, failure, count in ((BZ_LINK, asyncio.TimeoutError(), 5),
+                                (BZ_LINK, RuntimeError("Target closed"), 1),
+                                (DN_LINK, RuntimeError("Target closed"), 1),
+                                (FF_LINK, RuntimeError("Target closed"), 1)):
+        page = ScriptedPage([])
+        service = FlowRunnerService(page)
+        with patch.object(page, "evaluate", side_effect=failure) as probe, ControlledClock().install():
+            try:
+                resolve_via_provider(url, service)
+            except TransientProviderError:
+                pass
+            else:
+                raise AssertionError("expected transient error")
+            assert probe.call_count == count
+
+
+def test_cancel_stalled_browser_operation_releases_lock():
+    from host_providers import OperationCancelled
+    from host_providers.browser_adapter import CancellableFlow
+
+    async def run():
+        solver = cf_turnstile.TurnstileSolver()
+        lock = asyncio.Lock()
+        context = WorkerContext(should_cancel=lock.locked, browser=solver)
+
+        async def stalled():
+            async with lock:
+                await asyncio.Event().wait()
+
+        flow = CancellableFlow(stalled, context.check_cancelled)
+        try:
+            await asyncio.wait_for(solver._run_checked(stalled, flow), timeout=2)
+        except OperationCancelled:
+            pass
+        else:
+            raise AssertionError("stalled operation ignored cancellation")
+        assert not lock.locked()
+
+    asyncio.run(run())
+
+
+def test_interactive_challenges_follow_user_timeout_and_hide():
+    for url in ("https://gofile.io/d/demo", "https://fileditchfiles.st/fixture/demoFile/sample.rar"):
+        page = ScriptedPage([("challenge:", '{"challenge":true}')])
+        service = FlowRunnerService(page, token_timeout=2, max_attempts=2, user_solve_time=3)
+        clock = ControlledClock()
+        with clock.install():
+            try:
+                resolve_via_provider(url, service)
+            except ProviderTimeout:
+                pass
+            else:
+                raise AssertionError("expected verification timeout")
+        assert service.notifications == [True, False], service.notifications
+        assert 7 <= sum(clock.sleeps) <= 8
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

@@ -8,19 +8,21 @@ PlatinumSpoon is a desktop download manager for Windows, macOS and Linux. Paste 
 
 ## What PlatinumSpoon adds
 
-PlatinumSpoon builds on [SilverSpoon v1.6.0](https://github.com/billysams21/SilverSpoon/releases/tag/v1.6.0). Both support the same [file hosts](#supported-hosts), parallel downloads, scheduling and automatic extraction. Here’s what’s new in the fork.
+PlatinumSpoon builds on [SilverSpoon v1.6.0](https://github.com/billysams21/SilverSpoon/releases/tag/v1.6.0). It keeps parallel downloads, scheduling and automatic extraction, and adds the file hosts and features below. Here’s what’s new in the fork.
 
-- **Native Mac builds.** Choose the [Apple Silicon or Intel download](#install) for your Mac.
+- **More supported hosts.** Download from [FuckingFast, DataNodes, BZZHR, FileKeeper, Gofile, FileDitch, FilesYard and Yandex Disk](#supported-hosts), plus direct HTTP(S) links.
+- **[Archive checks](docs/usage.md#check-archives).** Spot missing parts, test archives with 7-Zip and redownload identified damaged parts.
+- **macOS.** Check [Install](#install) for Apple Silicon and Intel availability. You can also [run from source](#build-from-source).
 - **Ready-to-run Linux packages.** Choose an [AppImage, Flatpak, portable archive or AUR package](docs/usage.md#linux-installation-options).
 - **More ways to add links.** [Scan a web page](docs/usage.md#add-links) for downloads or drop a DLC container or HTML file onto the queue.
-- **Queue controls.** Drag rows to change the order, sort by size or speed, and copy resolved links for another downloader.
+- **Queue controls.** Search filenames and batches, filter by status and use [Manage Queue](docs/usage.md#manage-queue) to reorder files or batches with undo.
 - **Desktop integration.** Keep downloads running in the system tray, get desktop notifications or set the computer to shut down when the queue finishes.
 - **Lifetime statistics and backups.** See how much you’ve downloaded and [move your settings and totals](docs/usage.md#backups-and-local-data) to another computer.
 - **File protection.** New downloads get a numbered name if a file already exists. If the progress record for a parallel download is damaged, the app stops and keeps the partial file.
 
 ## Install
 
-Choose a ready-to-run download below or [build from source](#build-from-source). The Windows, Mac and Linux bundles include Python, Chromium and 7-Zip. For other versions, open **Assets** on the [latest release](https://github.com/NasirA1991/PlatinumSpoon/releases/latest).
+Choose a ready-to-run download below or [build from source](#build-from-source). Ready-to-run bundles include Python, Chromium and 7-Zip. For other versions, open **Assets** on the [latest release](https://github.com/NasirA1991/PlatinumSpoon/releases/latest).
 
 | System | Best for | Download v1.8.1 | Installation |
 | --- | --- | --- | --- |
@@ -36,7 +38,7 @@ Choose a ready-to-run download below or [build from source](#build-from-source).
 
 **Which Mac do I have?** Open **Apple menu → About This Mac**. Choose Apple Silicon for an Apple M-series chip or Intel for an Intel processor.
 
-**Mac startup.** These builds are ad-hoc signed and have no Apple notarization. macOS may block first launch. Use the [published SHA-256 checksums][sums] to verify your download.
+**Mac startup.** When available, Mac builds are ad-hoc signed and have no Apple notarization. macOS may block first launch. Use the [published SHA-256 checksums][sums] to verify your download.
 
 ### Build from source
 
@@ -60,11 +62,27 @@ If you downloaded the source archive, extract it and open the **PlatinumSpoon-1.
 
 ![PlatinumSpoon showing grouped downloads, progress and queue controls with example data](assets/screenshot1.png)
 
+## Themes
+
+Choose **View → Themes** to switch colours without restarting. Here’s the same live status panel in each theme.
+
+![Eight PlatinumSpoon themes. Top row — Dark, Navy, Nord and Light. Bottom row — Plum, Coffee, Pine and Linen.](assets/themes.png)
+
 ## Supported hosts
 
-- **FuckingFast** (`fuckingfast.co`), **DataNodes** (`datanodes.to`) and **BZZHR** (`bzzhr.to`) use a browser for verification. You may need to complete a CAPTCHA.
-- **FileKeeper** (`filekeeper.net`) uses a countdown before the download starts.
-- **Direct HTTP and HTTPS links** work when the URL returns the file itself. For a page containing several links, try **Scan Web Page**.
+| File host | Domains | Browser needed? | What to expect |
+| --- | --- | --- | --- |
+| **FuckingFast** | `fuckingfast.co` | Yes; CAPTCHA if shown | Follows the download button and uses the page session for the transfer. |
+| **DataNodes** | `datanodes.to` | Yes; Turnstile if shown | Walks the ready page and download steps, then fetches the direct link. |
+| **BZZHR** | `bzzhr.to` | Yes; Cloudflare check | Passes the browser check, then downloads without browser cookies. |
+| **FileKeeper** | `filekeeper.net` | No | Waits out the countdown and submits the download form. CAPTCHA and password-protected files are not supported. |
+| **Gofile** | `gofile.io` | Yes; automatic page signing | Paste a file or public folder link. Choose individual files or **Select All** to queue one batch, including files in subfolders. |
+| **FileDitch** | `fileditchfiles.st`, `itsfileditchfiles.st`, `fileditchfiles.me`, `fileditchvids.st`, `fileditchvids.me` | Yes; automatic browser check | Follows the page's short-lived signed download link. |
+| **FilesYard** | `filesyard.com` | Yes; Turnstile if shown | Waits out the page timer, then requests the signed download URL. |
+| **Yandex Disk** | `disk.yandex.ru`, `disk.yandex.com`, `yadi.sk` | No | Uses Yandex's public API; a shared folder downloads as a ZIP archive. |
+| **Direct HTTP(S)** | Any other host that returns the file itself | No | Uses the built-in direct downloader with resume and parallel connections when the server supports them. |
+
+The **Source** column in the queue shows which file host each link belongs to; batch folders show the shared source or **Multiple**. Browser checks run in the background, and the window comes forward only when a CAPTCHA needs a click. For a web page containing several download links, try **Scan Web Page**.
 
 ## Help and updates
 

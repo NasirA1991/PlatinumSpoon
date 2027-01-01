@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     version = args.version.removeprefix("v")
     try:
-        body = extract_section(args.changelog.read_text(encoding="utf-8"), version)
+        body = extract_section(args.changelog.read_text(encoding="utf-8"), version.split("-", 1)[0])
     except (OSError, ValueError) as exc:
         print(f"release_notes.py: {exc}", file=sys.stderr)
         return 2
