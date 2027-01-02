@@ -2,23 +2,20 @@
 
 # PlatinumSpoon
 
-PlatinumSpoon is a desktop download manager for Windows, macOS and Linux. Paste a list of links, choose a folder and download several files at once. You can pause and resume transfers, schedule a batch for later and unpack multipart archives when all the parts arrive.
+PlatinumSpoon is a desktop download manager for Windows, Linux and macOS. Paste a list of links, download several files at once and pick up where you left off. You can [schedule downloads](docs/usage.md#schedule-downloads) for later and unpack archives automatically.
 
-**[Download the latest release](https://github.com/NasirA1991/PlatinumSpoon/releases/latest)** · [What’s different?](#what-platinumspoon-adds) · [First download](#quick-start) · [User guide](docs/usage.md) · [Troubleshooting](docs/usage.md#troubleshooting) · [What's new](CHANGELOG.md)
+**[Download](#install)** · [Quick start](#quick-start) · [Supported hosts](#supported-hosts) · [User guide](docs/usage.md) · [Troubleshooting](docs/usage.md#troubleshooting)
 
-## What PlatinumSpoon adds
+## What’s new in 1.9.0
 
-PlatinumSpoon builds on [SilverSpoon v1.6.0](https://github.com/billysams21/SilverSpoon/releases/tag/v1.6.0). It keeps parallel downloads, scheduling and automatic extraction, and adds the file hosts and features below. Here’s what’s new in the fork.
+- **Four more hosts.** Download from Gofile, FileDitch, FilesYard and Yandex Disk. Paste a public Gofile folder link to choose which files to keep.
+- **Find and reorder downloads.** Search by filename or folder, filter by status and use [Manage Queue](docs/usage.md#manage-queue) to move whole batches. Set a [speed limit](docs/usage.md#adjust-speed-and-background-behavior) across all downloads.
+- **Recover interrupted downloads.** If a link changes, PlatinumSpoon can check the saved data before resuming. Choose **Restart and Keep Partial** to start over without losing the original file.
+- **Check archives before unpacking.** [Verify Integrity](docs/usage.md#check-archives) finds missing parts and lets you redownload individual damaged parts when it can identify them.
 
-- **More supported hosts.** Download from [FuckingFast, DataNodes, BZZHR, FileKeeper, Gofile, FileDitch, FilesYard and Yandex Disk](#supported-hosts), plus direct HTTP(S) links.
-- **[Archive checks](docs/usage.md#check-archives).** Spot missing parts, test archives with 7-Zip and redownload identified damaged parts.
-- **macOS.** Check [Install](#install) for Apple Silicon and Intel availability. You can also [run from source](#build-from-source).
-- **Ready-to-run Linux packages.** Choose an [AppImage, Flatpak, portable archive or AUR package](docs/usage.md#linux-installation-options).
-- **More ways to add links.** [Scan a web page](docs/usage.md#add-links) for downloads or drop a DLC container or HTML file onto the queue.
-- **Queue controls.** Search filenames and batches, filter by status and use [Manage Queue](docs/usage.md#manage-queue) to reorder files or batches with undo.
-- **Desktop integration.** Keep downloads running in the system tray, get desktop notifications or set the computer to shut down when the queue finishes.
-- **Lifetime statistics and backups.** See how much you’ve downloaded and [move your settings and totals](docs/usage.md#backups-and-local-data) to another computer.
-- **File protection.** New downloads get a numbered name if a file already exists. If the progress record for a parallel download is damaged, the app stops and keeps the partial file.
+**Short on disk space?** [Extract & Delete One by One](docs/usage.md#extract-and-delete-one-by-one) removes each archive part as it goes. Split RARs require `unrar`. Use a fresh folder and keep PlatinumSpoon open until the last part finishes. Closing it early can mean downloading earlier parts again.
+
+[Full changelog](CHANGELOG.md)
 
 ## Install
 
@@ -55,10 +52,10 @@ If you downloaded the source archive, extract it and open the **PlatinumSpoon-1.
 
 1. Set **Save To** to the folder where you want the files.
 2. Paste one link per line in the top box. Click **Add to Queue** and confirm a new batch folder name. Put all parts of the same archive in one batch.
-3. Check the files you want and click **Start / Resume**. If a browser opens, complete the check there.
+3. Check the files you want and click **Start / Resume**. If the queue asks for verification, click **Open verification browser** and complete the check.
 4. When a file shows **Completed**, right-click it and choose **Open Folder**.
 
-**Already have a link list?** Drop a `.txt`, `.html` or `.dlc` file onto the window to add links directly to the queue. [More ways to import links](docs/usage.md#add-links).
+**Already have a link list?** Drop a `.txt`, `.html` or `.dlc` file onto the window. Use **Scan Web Page** to find links on a page or in a supported PrivateBin paste. [More ways to import links](docs/usage.md#add-links).
 
 ![PlatinumSpoon showing grouped downloads, progress and queue controls with example data](assets/screenshot1.png)
 
@@ -82,7 +79,7 @@ Choose **View → Themes** to switch colours without restarting. Here’s the sa
 | **Yandex Disk** | `disk.yandex.ru`, `disk.yandex.com`, `yadi.sk` | No | Uses Yandex's public API; a shared folder downloads as a ZIP archive. |
 | **Direct HTTP(S)** | Any other host that returns the file itself | No | Uses the built-in direct downloader with resume and parallel connections when the server supports them. |
 
-The **Source** column in the queue shows which file host each link belongs to; batch folders show the shared source or **Multiple**. Browser checks run in the background, and the window comes forward only when a CAPTCHA needs a click. For a web page containing several download links, try **Scan Web Page**.
+The **Source** column shows the host for each file. Browser checks run in the background by default. To see the browser from the start, turn on **Show the CAPTCHA browser window** in **Tools → Settings → Downloads**.
 
 ## Help and updates
 
