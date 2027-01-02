@@ -8,14 +8,29 @@ PlatinumSpoon is a desktop download manager for Windows, Linux and macOS. Paste 
 
 ## What’s new in 1.9.0
 
-- **Four more hosts.** Download from Gofile, FileDitch, FilesYard and Yandex Disk. Paste a public Gofile folder link to choose which files to keep.
-- **Find and reorder downloads.** Search by filename or folder, filter by status and use [Manage Queue](docs/usage.md#manage-queue) to move whole batches. Set a [speed limit](docs/usage.md#adjust-speed-and-background-behavior) across all downloads.
-- **Recover interrupted downloads.** If a link changes, PlatinumSpoon can check the saved data before resuming. Choose **Restart and Keep Partial** to start over without losing the original file.
-- **Check archives before unpacking.** [Verify Integrity](docs/usage.md#check-archives) finds missing parts and lets you redownload individual damaged parts when it can identify them.
+### Downloads and queue
+
+- **Four more hosts.** Download from Gofile, FileDitch, FilesYard and Yandex Disk. Choose files from nested Gofile folders or save a public Yandex folder as a ZIP.
+- **Import links.** Paste a complete [supported PrivateBin link](docs/usage.md#add-links) to queue unique downloads. Drag the divider to resize the link box.
+- **Find and reorder files.** Press **Ctrl+F** to search filenames, folders and hosts. Filter by status, then use [Manage Queue](docs/usage.md#manage-queue) to move files or batches with undo.
+- **Clear Done.** Remove completed entries from the filtered view or clear completed and cancelled entries across the entire queue. Both options keep files on disk.
+- **Speed control.** Set a [shared bandwidth limit](docs/usage.md#adjust-speed-and-background-behavior) in KB/s. Existing limits keep their previous rate.
+
+### Archives and recovery
+
+- **Check Archive Parts** spots gaps and duplicate part numbers before downloading. The Gofile picker also warns when you leave out a known part.
+- **[Verify Integrity](docs/usage.md#check-archives)** tests finished archives and marks them with a ✓. Back up and redownload individual damaged parts when identified, or enable verification before **Auto-Extract**.
+- **Restart and Keep Partial** starts a new file while preserving the original. If a download link changes, checking the saved data before resuming can use additional bandwidth.
+- **File protection.** Review which files **Delete** and **Force Redownload** will remove. [Recovery copies](docs/usage.md#backups-and-local-data) help restore your queue and preferences.
 
 **Short on disk space?** [Extract & Delete One by One](docs/usage.md#extract-and-delete-one-by-one) removes each archive part as it goes. Split RARs require `unrar`. Use a fresh folder and keep PlatinumSpoon open until the last part finishes. Closing it early can mean downloading earlier parts again.
 
-[Full changelog](CHANGELOG.md)
+### Desktop and browser
+
+- **Background checks.** Click **Open verification browser** when needed. Use **Help → Browser Health** for repair instructions. FileKeeper now explains refused downloads and waits longer between retries when the server is busy.
+- **Desktop controls.** The compact toolbar fits narrower windows. Try the new [Nord, Pine and Linen themes](#themes), or open **Help → Tutorial** for a walkthrough.
+
+[Release notes](https://github.com/NasirA1991/PlatinumSpoon/releases/tag/v1.9.0) · [Full changelog](CHANGELOG.md)
 
 ## Install
 
@@ -31,7 +46,7 @@ Choose a ready-to-run download below or [build from source](#build-from-source).
 | **macOS** | Apple Silicon (arm64) | Not available yet | [Run from source](#build-from-source). |
 | | Intel (x86-64) | Not available yet | [Run from source](#build-from-source). |
 
-**Arch Linux** · Choose one prebuilt package. For stable releases use `paru -S platinumspoon-bin`. To test betas and release candidates use [`paru -S platinumspoon-beta-bin`](https://aur.archlinux.org/packages/platinumspoon-beta-bin).
+**Arch Linux** · If you used `platinumspoon-git`, [switch to a prebuilt package](docs/usage.md#linux-installation-options). For stable releases use `paru -S platinumspoon-bin`. To test betas and release candidates use [`paru -S platinumspoon-beta-bin`](https://aur.archlinux.org/packages/platinumspoon-beta-bin).
 
 **Which Mac do I have?** Open **Apple menu → About This Mac**. Choose Apple Silicon for an Apple M-series chip or Intel for an Intel processor.
 
@@ -80,6 +95,12 @@ Choose **View → Themes** to switch colours without restarting. Here’s the sa
 | **Direct HTTP(S)** | Any other host that returns the file itself | No | Uses the built-in direct downloader with resume and parallel connections when the server supports them. |
 
 The **Source** column shows the host for each file. Browser checks run in the background by default. To see the browser from the start, turn on **Show the CAPTCHA browser window** in **Tools → Settings → Downloads**.
+
+## More features
+
+- [Schedule downloads](docs/usage.md#schedule-downloads) for a single window or a weekly routine.
+- Keep transfers running in the system tray, enable desktop notifications or shut down after the queue finishes.
+- Track lifetime download totals and [move settings and statistics](docs/usage.md#backups-and-local-data) to another computer.
 
 ## Help and updates
 

@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [v1.9.0] - 2027-01-02
 
-### Resuming downloads and saving disk space
+### Download recovery and disk space
 
 - Desktop browser checks start without opening a window by default. If a check needs your attention, click **Open verification browser** to restart the check in a visible window.
 - FileKeeper downloads report HTTP 401 and 503 more clearly and stop repeating refused probes. Automatic retries back off after a 503. Live FileKeeper downloads and resume still need confirmation.
@@ -15,7 +15,7 @@ All notable changes to this project will be documented in this file.
 ### Downloads and queue
 
 - Added desktop support for Gofile, FileDitch, FilesYard and Yandex Disk. Paste a public Gofile share link to choose files from nested folders. Selected files save together in one batch.
-- Search by filename or folder, filter by status and use **Manage Queue** to reorder batches or individual files with undo.
+- Search by filename, folder or host with **Ctrl+F**, filter by status with live counts and use **Manage Queue** to reorder batches or individual files with undo.
 - Set a shared bandwidth limit in KB/s. Existing limits keep their original rate.
 
 ### Archive checks and file safety
@@ -30,6 +30,20 @@ All notable changes to this project will be documented in this file.
 - Added Nord, Pine and Linen themes, improved keyboard focus and contrast, and made the controls fit narrower windows. Find the tutorial under **Help**.
 - **Open Folder** uses your desktop file manager. **Reset Defaults** uses your system Downloads folder.
 - Added Chromium installation checks, isolated temporary browser profiles and quicker cancellation while resolving links. Fixed stalled browser checks and downloads with HTTP compression.
+
+### Imports and queue actions
+
+- The Gofile picker shows nested paths, file sizes and warnings about omitted archive parts or duplicate names. Public Yandex Disk folders download as ZIPs.
+- FitGirl PrivateBin imports use a separate temporary browser, skip duplicate links and open the Gofile picker for shared folders. Pasting links no longer adds extra blank lines.
+- **Clear Completed** follows active filters. **Clear Completed and Cancelled (Entire Queue)** includes hidden entries. Neither removes files from disk. **Manage Queue** can reorder the entire queue without interrupting transfers.
+- **Check Archive Parts** detects gaps and duplicates in queued part numbers before download. Verification marks clear when a checked file changes. Targeted repair saves the old copy with a `.damaged` suffix.
+
+### Compatibility and reliability
+
+- Desktop and command-line downloads keep partial files when a server rejects a resume request without reporting the file size. Parallel transfers reduce connections on HTTP 429 or 503 and stop the attempt on 403 so a retry can request a fresh link.
+- Long filenames retain archive suffixes where possible. Reserved Windows filenames are adjusted. The app checks for user-installed browsers and additional Windows extractor locations.
+- **Help → Browser Health** checks the browser installation and offers repair instructions. Linux **Open Folder** follows desktop preferences, including the Flatpak portal.
+- Arch Linux now offers prebuilt stable and beta channels. Users of `platinumspoon-git` can [switch packages](docs/usage.md#linux-installation-options). Mac downloads are built and verified separately for Intel and Apple Silicon. The updater recognizes the stable version as newer than its release candidates.
 
 See the [user guide](docs/usage.md) for the new controls and recovery options.
 
