@@ -87,6 +87,14 @@ def test_filename_from_content_disposition():
         assert P.filename_from_content_disposition(header) == expected, (header, P.filename_from_content_disposition(header))
 
 
+def test_portable_filenames_preserve_volume_suffix():
+    assert P.filename_from_link("https://example.org/Con.txt") == "_Con.txt"
+    assert P.filename_from_content_disposition('attachment; filename="LPT1.zip"') == "_LPT1.zip"
+    for suffix in (".part01.rar", ".part02.rar", ".7z.001"):
+        name = P.filename_from_content_disposition('attachment; filename="' + "界" * 100 + suffix + '"')
+        assert name.endswith(suffix) and len(name.encode()) <= 224
+
+
 def test_parse_countdown():
     page = ('<div id="download-countdown" class="w-full"\n data-countdown="5"\n'
             ' data-code="16moao3mygr6" data-rand="" data-method="Free &amp; fast"\n'

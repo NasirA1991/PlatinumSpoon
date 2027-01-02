@@ -116,6 +116,8 @@ class RecordingServer:
     def __init__(self):
         self.requests = []          # (path, cookie header) in arrival order
         self.routes = {}
+        self.reject_ranges = False
+        self.ranges = []
         fixture = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -125,6 +127,12 @@ class RecordingServer:
             def _answer(self, send_body):
                 fixture.requests.append(
                     (self.path, self.headers.get("Cookie", "")))
+                fixture.ranges.append(self.headers.get("Range"))
+                if fixture.reject_ranges and self.headers.get("Range"):
+                    self.send_response(416)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 for prefix, (status, headers, body) in fixture.routes.items():
                     if self.path.startswith(prefix):
                         self.send_response(status)
@@ -434,6 +442,159 @@ def test_worker_cancellation_leaves_no_resolution_behind():
     assert solver.stopped == 0                    # worker never tears the solver down
 
 
+def test_resume_without_range_total_keeps_partial_and_retries_once():
+    fixture = RecordingServer().start()
+    fixture.route("/recover.bin", body=PAYLOAD)
+    fixture.reject_ranges = True
+    win = window()
+    win.settings["max_connections"] = 1
+    try:
+        for method in (win._download_direct_file, win._download_session_file):
+            with tempfile.TemporaryDirectory() as root:
+                url = fixture.url("/recover.bin")
+                task = app.DownloadTask(url, root)
+                os.makedirs(task.save_dir, exist_ok=True)
+                win._reserve(task)
+                original = Path(task.filepath)
+                original.write_bytes(b"old")
+                fixture.ranges.clear()
+                method(task, url)
+                assert task.status == "Completed", task.error_message
+                assert original.read_bytes() == b"old"
+                assert Path(task.filepath).read_bytes() == PAYLOAD
+                assert [r for r in fixture.ranges if r] == ["bytes=3-"]
+                assert fixture.ranges[-1] is None
+    finally:
+        fixture.stop()
+
+
+def test_cli_416_keeps_original_and_restarts_without_range():
+    fixture = RecordingServer().start()
+    fixture.route("/retry", body=PAYLOAD)
+    fixture.reject_ranges = True
+    link = "https://datanodes.to/retry"
+    script = {link: {"direct_url": fixture.url("/retry"), "cookies": {}, "user_agent": "UA"}}
+    cwd = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            os.chdir(root)
+            try:
+                original = Path("retry")
+                original.write_bytes(b"old")
+                marker = Path(".platinumspoon-" + downloader.hashlib.sha256(link.encode()).hexdigest() + ".json")
+                marker.write_text(json.dumps({"filename": original.name,
+                                              "output_id": transfer.file_identity(original)}))
+                with captured_output():
+                    assert _cli_manager([link], script, root).run() == 0
+                assert not marker.exists()
+                assert original.read_bytes() == b"old"
+                assert Path("retry (1)").read_bytes() == PAYLOAD
+                assert fixture.ranges == ["bytes=3-", None]
+            finally:
+                os.chdir(cwd)
+    finally:
+        fixture.stop()
+
+
+def test_segmented_416_keeps_checkpoint_and_restarts_sequentially():
+    fixture = RecordingServer().start()
+    fixture.route("/retry.bin", body=PAYLOAD)
+    fixture.reject_ranges = True
+    win = window()
+    win.settings["max_connections"] = 1
+    try:
+        for reject_probe in (True, False):
+            with tempfile.TemporaryDirectory() as root:
+                task = app.DownloadTask(fixture.url("/retry.bin"), root)
+                os.makedirs(task.save_dir)
+                win._reserve(task)
+                original = Path(task.filepath)
+                original.write_bytes(b"x")
+                task.segmented = True
+                checkpoint = Path(app.segment_state_path(task.filepath))
+                size = app.MIN_SEGMENT * 2
+                checkpoint.write_text(json.dumps({"total": size, "segments": [[0, size, 1]]}))
+                before = checkpoint.read_bytes()
+                fixture.ranges.clear()
+                if reject_probe:
+                    win._download_direct_file(task)
+                    assert checkpoint.read_bytes() == before
+                else:
+                    with patch.object(app, "probe_ranges", return_value=(size, True)):
+                        win._download_direct_file(task)
+                    assert json.loads(checkpoint.read_text())["segments"] == [[0, size, 1]]
+                assert task.status == "Completed", task.error_message
+                assert not task.segmented and original.read_bytes() == b"x"
+                assert Path(task.filepath).read_bytes() == PAYLOAD
+                assert len(fixture.ranges) == 2 and fixture.ranges[-1] is None
+    finally:
+        fixture.stop()
+
+
+def test_script_endpoint_names_and_unowned_legacy_partials():
+    fixture = RecordingServer().start()
+    fixture.route("/download", headers={
+        "Content-Disposition": 'attachment; filename="sample.bin"'}, body=PAYLOAD)
+    win = window()
+    win.settings["max_connections"] = 1
+    try:
+        for method in (win._download_direct_file, win._download_session_file):
+            for suffix in (".php", ".do", ".action"):
+                for legacy in (True, False):
+                    with tempfile.TemporaryDirectory() as root:
+                        task = app.DownloadTask(fixture.url("/download" + suffix), root)
+                        original = Path(task.filepath)
+                        if legacy:
+                            original.parent.mkdir()
+                            original.write_bytes(b"old")
+                        method(task, task.link)
+                        assert task.status == "Completed", task.error_message
+                        if legacy:
+                            assert original.read_bytes() == b"old"
+                            assert task.filename == "download (1)" + suffix
+                        else:
+                            assert task.filename == "sample.bin"
+                        assert Path(task.filepath).read_bytes() == PAYLOAD
+    finally:
+        fixture.stop()
+
+
+def test_fresh_range_ignored_falls_back_to_sequential():
+    fixture = RecordingServer().start()
+    fixture.route("/file.bin", body=PAYLOAD)
+    win = window()
+    win.settings["max_connections"] = 2
+    try:
+        with tempfile.TemporaryDirectory() as root, patch.object(
+                app, "probe_ranges", return_value=(2 * app.MIN_SEGMENT, True)):
+            task = app.DownloadTask(fixture.url("/file.bin"), root)
+            win._download_direct_file(task)
+            assert task.status == "Completed", task.error_message
+            assert any(fixture.ranges) and fixture.ranges[-1] is None
+            assert not task.segmented and not os.path.exists(app.segment_state_path(task.filepath))
+            assert Path(task.filepath).read_bytes() == PAYLOAD
+    finally:
+        fixture.stop()
+
+
+def test_direct_filename_anchors_and_script_endpoint():
+    assert app.filename_from_link("https://example.com/file.zip#section") == "file.zip"
+    fixture = RecordingServer().start()
+    fixture.route("/download.php", headers={
+        "Content-Disposition": 'attachment; filename="sample.bin"'}, body=PAYLOAD)
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            task = app.DownloadTask(fixture.url("/download.php?id=1"), root, "files")
+            window().download_worker(task)
+            assert task.status == "Completed", task.error_message
+            assert task.filename == "sample.bin", task.filename
+            assert Path(task.filepath).read_bytes() == PAYLOAD
+            task.filename = "download.php"
+            assert not app.needs_server_filename(task)
+    finally:
+        fixture.stop()
+
+
 def test_worker_bzzhr_downloads_direct_with_server_filename():
     fixture = RecordingServer().start()
     fixture.route("/files/", headers={
@@ -479,6 +640,29 @@ def test_worker_session_transfer_completes_from_fake_resolution():
         assert task._dl_user_agent == "browserUA"
         assert Path(task.filepath).read_bytes() == PAYLOAD
         assert win.turnstile_solver.foreign == []
+    finally:
+        fixture.stop()
+
+
+def test_worker_session_transfer_adopts_server_filename_for_code_links():
+    fixture = RecordingServer().start()
+    fixture.route("/files/", headers={
+        "Content-Disposition": 'attachment; filename="Server-Name.bin"'},
+        body=PAYLOAD)
+    win = window()
+    try:
+        win.turnstile_solver = ScriptedSolver({
+            "https://datanodes.to/xyz": {
+                "direct_url": fixture.url("/files/payload.bin?sig=synthetic-dn"),
+                "cookies": {"cf": "synthetic"}, "user_agent": "browserUA"}})
+        task = app.DownloadTask("https://datanodes.to/xyz", _home.name, "Host G")
+        win.download_worker(task)
+        assert task.status == "Completed", task.error_message
+        # A code-only link has no extension; the session transport must take
+        # the server's Content-Disposition name before reserving the file.
+        assert task.filename == "Server-Name.bin", task.filename
+        assert Path(task.filepath).read_bytes() == PAYLOAD
+        assert task._dl_cookies == {"cf": "synthetic"}
     finally:
         fixture.stop()
 
@@ -662,7 +846,10 @@ def test_worker_rejects_invalid_redirect_target():
         # A non-HTTP redirect target must fail cleanly (never be followed),
         # with a safe stored message and no URL or path in any output.
         assert task.status == "Error", task.status
-        assert task.filepath is None or not Path(task.filepath).read_bytes()
+        # Resolution may fail at the HEAD probe before a destination is
+        # reserved, so the task path can simply not exist yet.
+        assert (task.filepath is None or not os.path.exists(task.filepath)
+                or not Path(task.filepath).read_bytes())
         text = out.getvalue() + err.getvalue()
         assert "psp-invalid-redirect-marker" not in text
         assert not Path("/psp-invalid-redirect-marker").exists()
@@ -742,6 +929,48 @@ def test_fake_transfer_exception_is_never_printed():
             os.chdir(old_cwd)
         text = out.getvalue() + err.getvalue()
         assert SYNTHETIC_SECRET not in text, text
+
+
+def test_session_gzip_despite_identity_desktop_and_cli():
+    import gzip
+    fixture = RecordingServer().start()
+    body = b"test payload" * 1000
+    fixture.route("/gzip", headers={"Content-Encoding": "gzip"}, body=gzip.compress(body))
+    link = "https://datanodes.to/gzip-demo"
+    script = {link: {"direct_url": fixture.url("/gzip"), "cookies": {}, "user_agent": "UA"}}
+    old = os.getcwd()
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            win = window()
+            win.turnstile_solver = ScriptedSolver(script)
+            task = app.DownloadTask(link, root, "desktop")
+            win.download_worker(task)
+            assert task.status == "Completed", task.error_message
+            assert task.total_bytes == len(body)
+            assert Path(task.filepath).read_bytes() == body
+            os.chdir(root)
+            try:
+                with captured_output():
+                    assert _cli_manager([link], script, root).run() == 0
+                assert Path("gzip-demo").read_bytes() == body
+            finally:
+                os.chdir(old)
+    finally:
+        fixture.stop()
+
+
+def test_denied_gofile_storage_link_requests_share():
+    fixture = RecordingServer().start()
+    fixture.route("/denied", status=403)
+    try:
+        with tempfile.TemporaryDirectory() as root:
+            link = "https://storage.gofile.io/download/web/demo/sample.zip"
+            task = app.DownloadTask(link, root, "sample.zip")
+            window()._download_direct_file(task, fixture.url("/denied"))
+            assert task.status == "Error"
+            assert "gofile.io/d/" in task.error_message, task.error_message
+    finally:
+        fixture.stop()
 
 
 if __name__ == "__main__":

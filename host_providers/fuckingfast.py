@@ -10,7 +10,7 @@ import json
 import logging
 import urllib.parse
 
-from .browser_adapter import resolve_with_browser
+from .browser_adapter import check_probe_error, resolve_with_browser
 from .types import ResolutionKind, TransferMode, TransientProviderError
 
 logger = logging.getLogger(__name__)
@@ -64,13 +64,15 @@ async def _click_download(session, link):
                     await session.click('a[hx-post*="/go"]', timeout=3)
                     clicks += 1
                     logger.info("FuckingFast: clicked DOWNLOAD (%s)", clicks)
-                except Exception:
+                except Exception as exc:
+                    check_probe_error(exc)
                     logger.warning("FuckingFast: could not click DOWNLOAD")
             try:
                 raw = await session.evaluate(
                     "JSON.stringify(window.__ff || null)", timeout=2.0)
                 state = json.loads(raw) if isinstance(raw, str) else {}
-            except Exception:
+            except Exception as exc:
+                check_probe_error(exc)
                 state = {}
             if state and state.get("redirect"):
                 logger.info("FuckingFast: got the download link after %ss", i + 1)
@@ -131,7 +133,8 @@ async def resolve_fuckingfast(session, link):
                         "?.value || null)",
                         timeout=2.0,
                     )
-                except Exception:
+                except Exception as exc:
+                    check_probe_error(exc)
                     raw = None
 
                 if isinstance(raw, str):
@@ -216,6 +219,7 @@ class FuckingFastProvider:
     name = "fuckingfast"
     domains = ("fuckingfast.co",)
     resolution_kind = ResolutionKind.BROWSER
+    cli_enabled = True
     transfer_mode = TransferMode.SESSION
 
     def resolve(self, url, context):

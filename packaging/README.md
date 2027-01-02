@@ -16,6 +16,11 @@ checksums. Use **Re-run failed jobs** on **Release** to retry a failed build
 or upload. Manually dispatching **macOS package** alone builds a test
 artifact without publishing it.
 
+A tag such as `v1.9.0-rc1` creates a GitHub prerelease. The app and release
+notes show the full tag. Package filenames retain the base version, so keep
+preview and stable downloads in separate directories. The README and stable
+AUR package stay on the published stable release.
+
 | Asset | Description |
 |---|---|
 | `PlatinumSpoon-<ver>-source.tar.gz` | source tarball of the release commit |

@@ -142,6 +142,11 @@ class ProviderRegistry:
         for candidate in _host_suffixes_normalized(host):
             provider = self._domain_map.get(candidate)
             if provider is not None:
+                # A share host may also serve ordinary file URLs. Keep this
+                # distinction in the provider, before desktop/CLI dispatch.
+                is_direct = getattr(provider, "is_direct_download", None)
+                if is_direct is not None and is_direct(parsed):
+                    return self._direct
                 return provider
         return self._direct
 

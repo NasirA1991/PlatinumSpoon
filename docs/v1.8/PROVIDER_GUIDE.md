@@ -25,13 +25,17 @@ handling before the file URL exists.** The shipped providers are:
 | `bzzhr` | `bzzhr.to` | `BROWSER` | `DIRECT` | solver browser passes Cloudflare, reads an `HX-Redirect` |
 | `datanodes` | `datanodes.to` | `BROWSER` | `SESSION` | browser walks the download steps, captures the direct URL |
 | `fuckingfast` | `fuckingfast.co` | `BROWSER` | `SESSION` | browser clicks through, reads the `HX-Redirect` |
+| `gofile` | `gofile.io` | `BROWSER` | `SESSION` | page signs the content request with `generateWT`; folder selection keeps stable IDs and resolves each file afresh |
+| `fileditch` | `fileditchfiles.st` and siblings | `BROWSER` | `DIRECT` | follows the origin referrer, clicks Download, reads the signed URL |
+| `filesyard` | `filesyard.com` | `BROWSER` | `DIRECT` | waits out the countdown (Turnstile if required) and posts to `/downloading` |
+| `yandex` | `disk.yandex.ru`, `disk.yandex.com`, `yadi.sk` | `DIRECT` | `DIRECT` | calls the public Yandex Disk API; folders resolve to a ZIP |
 
 The two axes are independent declarations:
 
 - `resolution_kind` — **how the link is resolved**: `DIRECT` (ordinary links or a simple API request),
   `FORM` (countdown + form, plain HTTP) or `BROWSER` (a solver browser is
-  required). It decides CLI eligibility: the CLI accepts a link only when
-  `resolution_kind is BROWSER`.
+  required). The CLI also requires explicit `cli_enabled = True`. Adding
+  browser support to the desktop app leaves CLI eligibility unchanged.
 - `transfer_mode` — **which desktop transport runs after resolution**:
   `DIRECT` (urllib/segmented downloader, resume, server file name) or
   `SESSION` (curl_cffi transport carrying the browser's cookies and
@@ -368,10 +372,10 @@ def test_registry_routes_stashbox_and_only_stashbox():
     assert registry.lookup("https://evil.com/?u=https://stashbox.example/d/x") \
         is registry.direct
     assert registry.supports("https://stashbox.example.evil.com/d/x") is False
-    # The derived legacy facade views are unchanged by a DIRECT+DIRECT host.
-    assert providers.RESOLVER_HOSTS == ("fuckingfast.co", "datanodes.to", "bzzhr.to")
-    assert providers.FORM_HOSTS == ("filekeeper.net",)
-    assert providers.DIRECT_AFTER_SOLVE_HOSTS == ("bzzhr.to",)
+    # A DIRECT+DIRECT provider stays out of all three derived host lists.
+    for hosts in (providers.RESOLVER_HOSTS, providers.FORM_HOSTS,
+                  providers.DIRECT_AFTER_SOLVE_HOSTS):
+        assert set(STASHBOX.domains).isdisjoint(hosts)
     # The CLI stays browser-hosts only: Stashbox is desktop-only.
     assert STASHBOX.resolution_kind is ResolutionKind.DIRECT
 
@@ -542,10 +546,12 @@ know what each will do:
   direct fallback claims it *and* it looks like a download. Because
   `supports()` is never true for the direct fallback, ordinary web pages
   never become candidates just by being valid.
-- **CLI** (`downloader.py`): accepts only `resolution_kind is BROWSER`
-  links and fails every other line with a fixed "use the desktop app"
-  message without echoing the URL. Declare `BROWSER` only if your flow
-  really needs the solver browser — it makes the host CLI-eligible.
+- **CLI** (`downloader.py`) accepts only explicitly enabled browser providers
+  (FuckingFast, DataNodes and BZZHR). Other providers stay desktop-only.
+- **Direct downloads on a share host** can be identified by an optional
+  `is_direct_download(parsed)` predicate. The registry calls it after matching
+  the domain. Gofile uses it for storage paths so the original URL reaches
+  the direct downloader without opening a browser.
 
 The legacy facade `providers.py` keeps its full API for all of v1.8, but
 its host tuples describe only the browser and form hosts; a new

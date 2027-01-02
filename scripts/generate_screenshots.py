@@ -3,6 +3,7 @@
 
 Run from the repository root:
     python scripts/generate_screenshots.py
+    python scripts/generate_screenshots.py --themes-only
 """
 
 from __future__ import annotations
@@ -204,9 +205,50 @@ def build_expanded_window():
     win.close()
 
 
+def build_theme_gallery():
+    """Render the live status widget with identical sample data for each theme."""
+    from PyQt6.QtCore import QPoint
+    from PyQt6.QtWidgets import QLabel
+    names = ("Dark", "Navy", "Nord", "Light", "Plum", "Coffee", "Pine", "Linen")
+    assert set(names) == set(P.AVAILABLE_THEMES)
+    width, height, gap = 236, 134, 8
+    canvas = QPixmap(2 * (4 * width + 3 * gap), 2 * (2 * height + gap))
+    canvas.setDevicePixelRatio(2)
+    canvas.fill(Qt.GlobalColor.transparent)
+    win = new_window()
+    win.timer.stop()
+    win.sched_timer.stop()
+    card = win.speed_graph.parentWidget()
+    card.setFixedSize(width, height)
+    title = card.findChild(QLabel, "sectionTitle")
+    win.global_speed_label.setText("14.8 MB/s")
+    win.stat_active_val.setText("3")
+    win.stat_queued_val.setText("12")
+    win.stat_done_val.setText("8")
+    samples = (2, 3, 7, 6, 8, 5, 5, 9, 12, 11, 14, 13, 15, 8, 9, 8, 12,
+                   14, 12, 15, 16, 14, 13, 15, 14, 16, 15, 14, 15, 14.8)
+    for start, end in zip(samples, samples[1:]):
+        for step in range(4):
+            win.speed_graph.add_sample(start + (end - start) * step / 4)
+    for _ in range(4):
+        win.speed_graph.add_sample(samples[-1])
+    win.show()
+    for index, name in enumerate(names):
+        P.apply_theme(APP, name)
+        title.setText(name)
+        title.setStyleSheet("font-size: 17px; letter-spacing: 0px; text-transform: none;")
+        APP.processEvents()
+        card.render(canvas, QPoint((index % 4) * (width + gap), (index // 4) * (height + gap)))
+    win.close()
+    if not canvas.save(str(ROOT / "assets" / "themes.png")):
+        raise OSError("Could not save theme gallery")
+
+
 if __name__ == "__main__":
     (ROOT / "assets").mkdir(exist_ok=True)
-    build_main_window()
-    build_ingest_window()
-    build_expanded_window()
+    if "--themes-only" not in sys.argv:
+        build_main_window()
+        build_ingest_window()
+        build_expanded_window()
+    build_theme_gallery()
     print("done")

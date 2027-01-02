@@ -41,7 +41,7 @@ jobs:
             echo "Could not read CURRENT_VERSION from platinumspoon.py" >&2
             exit 1
           fi
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+          if [ "$REF_TYPE" = "tag" ]; then
             case "$REF_NAME" in
               "v${declared}"|"v${declared}"-*) ;;
               *) echo "Tag $REF_NAME does not match CURRENT_VERSION v$declared" >&2; exit 1 ;;
@@ -56,8 +56,8 @@ jobs:
             echo "Version $version does not match CURRENT_VERSION ($declared)" >&2
             exit 1
           fi
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
-            python3 scripts/check_versions.py --tag "$REF_NAME"
+          if [ "$REF_TYPE" = "tag" ]; then
+            python3 scripts/check_versions.py --tag "$REF_NAME" --stamp-prerelease
           else
             python3 scripts/check_versions.py
           fi
@@ -69,8 +69,13 @@ jobs:
         run: |
           version="${{ steps.version.outputs.version }}"
           mkdir -p dist
+          tree=HEAD
+          if ! git diff --quiet -- platinumspoon.py; then
+            git add -- platinumspoon.py
+            tree="$(git write-tree)"
+          fi
           git archive --format=tar.gz --prefix="PlatinumSpoon-${version}/" \
-            -o "dist/PlatinumSpoon-${version}-source.tar.gz" HEAD
+            -o "dist/PlatinumSpoon-${version}-source.tar.gz" "$tree"
           sha="$(sha256sum "dist/PlatinumSpoon-${version}-source.tar.gz" | cut -d' ' -f1)"
           echo "source_sha256=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -104,6 +109,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller playwright
           python -m playwright install chromium
+      - name: Identify prerelease builds
+        if: github.ref_type == 'tag' && contains(github.ref_name, '-')
+        shell: bash
+        run: python scripts/check_versions.py --tag "$GITHUB_REF_NAME" --stamp-prerelease
       - name: Build Linux bundle
         run: ./packaging/linux/build-bundle.sh "${{ needs.source.outputs.version }}" dist
       - name: Record tarball checksum
@@ -249,6 +258,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller playwright
           python -m playwright install chromium
+      - name: Identify prerelease builds
+        if: github.ref_type == 'tag' && contains(github.ref_name, '-')
+        shell: bash
+        run: python scripts/check_versions.py --tag "$GITHUB_REF_NAME" --stamp-prerelease
       - name: Build with PyInstaller
         shell: pwsh
         run: |
@@ -357,7 +370,7 @@ jobs:
       - name: Generate release notes
         run: |
           python3 scripts/release_notes.py \
-            "${{ needs.source.outputs.version }}" \
+            "$GITHUB_REF_NAME" \
             --output "$RUNNER_TEMP/RELEASE_NOTES.md"
       - name: Create GitHub release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2

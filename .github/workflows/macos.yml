@@ -41,6 +41,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller playwright
           python -m playwright install chromium
+      - name: Identify prerelease builds
+        if: github.ref_type == 'tag' && contains(github.ref_name, '-')
+        shell: bash
+        run: python scripts/check_versions.py --tag "$GITHUB_REF_NAME" --stamp-prerelease
       - name: Build macOS app and dmg
         run: |
           version="$(sed -n 's/^CURRENT_VERSION = "v\([^"]*\)"/\1/p' platinumspoon.py)"

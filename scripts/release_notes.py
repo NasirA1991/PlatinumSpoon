@@ -47,7 +47,7 @@ def render(body: str, version: str, repo: str) -> str:
         f"## PlatinumSpoon {version}\n\n"
         f"{body}\n\n"
         "---\n\n"
-        f"**Full changelog:** https://github.com/{repo}/blob/main/CHANGELOG.md\n"
+        f"**Full changelog:** https://github.com/{repo}/blob/v{version}/CHANGELOG.md\n"
         f"**Install and usage:** https://github.com/{repo}#install\n"
     )
 
@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     version = args.version.removeprefix("v")
     try:
-        body = extract_section(args.changelog.read_text(encoding="utf-8"), version)
+        body = extract_section(args.changelog.read_text(encoding="utf-8"), version.split("-", 1)[0])
     except (OSError, ValueError) as exc:
         print(f"release_notes.py: {exc}", file=sys.stderr)
         return 2

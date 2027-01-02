@@ -25,6 +25,7 @@ duck-typed :class:`~host_providers.types.BrowserService` injected through
 the context.
 """
 import re
+import time
 import urllib.parse
 from collections.abc import Mapping
 from typing import Callable, Optional, Protocol
@@ -134,7 +135,9 @@ def request_with_safe_redirects(session, method, url, *, headers, cookies,
     for redirects in range(max_redirects + 1):
         hop_cookies = dict(cookies or {}) if same_origin(url, current) else {}
         kwargs = {
-            "headers": headers,
+            # A resumed byte offset refers to the file on disk, never to
+            # the encoded representation used by HTTP compression.
+            "headers": {**headers, "Accept-Encoding": "identity"},
             "cookies": hop_cookies,
             "allow_redirects": False,
             "discard_cookies": True,
@@ -205,6 +208,91 @@ class BrowserSession(Protocol):
     async def user_agent(self) -> str: ...
 
     async def cookies_for(self, destination_url: str) -> dict[str, str]: ...
+
+
+_TRANSIENT_BROWSER_ERROR_MARKERS = (
+    "no close frame received or sent",
+    "event loop is closed",
+    "target closed",
+    "browser closed",
+    "connection closed",
+    "websocket",
+    "web socket",
+    "session closed",
+    "tab crashed",
+    "failed to connect to browser",
+)
+
+
+def is_transient_browser_error(exc):
+    """True for browser/CDP disconnects where a fresh browser can retry."""
+    text = str(exc).casefold()
+    return any(marker in text for marker in _TRANSIENT_BROWSER_ERROR_MARKERS)
+
+
+def check_probe_error(exc):
+    """Only tolerate brief navigation failures while polling a page."""
+    if isinstance(exc, ProviderError) or is_transient_browser_error(exc):
+        raise exc
+
+
+class PageWait:
+    """Allow extra time for a visible verification prompt only when detected."""
+    def __init__(self, session, host):
+        self.session = session
+        self.host = host
+        self.deadline = time.monotonic() + session.token_timeout * session.max_attempts
+        self.prompted = False
+
+    async def pending(self, challenge):
+        if time.monotonic() < self.deadline:
+            return
+        if challenge and not self.prompted and self.session.user_solve_time > 0:
+            await self.session.reveal()
+            self.prompted = True
+            self.deadline = time.monotonic() + self.session.user_solve_time
+            return
+        if challenge:
+            raise ProviderTimeout(f"{self.host} verification timed out.")
+        raise TransientProviderError(f"{self.host} did not finish loading. Try again.")
+
+    async def close(self):
+        if self.prompted:
+            await self.session.hide()
+
+
+class _CheckedSession:
+    def __init__(self, session, check):
+        self._session = session
+        self._check = check
+
+    def __getattr__(self, name):
+        # Cleanup must still be able to dismiss the browser on cancellation.
+        if name == "hide":
+            return self._session.hide
+        self._check()
+        value = getattr(self._session, name)
+        if not callable(value):
+            return value
+
+        async def checked(*args, **kwargs):
+            self._check()
+            result = await value(*args, **kwargs)
+            self._check()
+            return result
+
+        return checked
+
+
+class CancellableFlow:
+    """Keep cancellation local to one task, including on a shared solver."""
+    def __init__(self, flow, check_cancelled):
+        self.flow = flow
+        self.check_cancelled = check_cancelled
+
+    async def __call__(self, session, link):
+        self.check_cancelled()
+        return await self.flow(_CheckedSession(session, self.check_cancelled), link)
 
 
 def translate_browser_exception(exc):
@@ -366,7 +454,7 @@ def resolve_with_browser(url, context, mode, *, flow=None, expected_domains=()):
     try:
         if flow is not None and isinstance(browser, ProviderFlowBrowser):
             result = browser.run_provider_flow(
-                url, flow, notify=context.notify_user,
+                url, CancellableFlow(flow, context.check_cancelled), notify=context.notify_user,
                 expected_domains=tuple(expected_domains))
         else:
             result = browser.get_direct_link(url, notify=context.notify_user)

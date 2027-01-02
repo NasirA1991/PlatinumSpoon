@@ -85,9 +85,9 @@ def test_is_newer_version_prefix_tolerance():
 
 
 def test_is_newer_version_suffix_rules():
-    # Implementation rule: patch + suffix > patch
-    assert U.is_newer_version("v1.6.0-beta", "v1.6.0") is True
-    assert U.is_newer_version("v1.6.0", "v1.6.0-beta") is False
+    # A stable release supersedes every prerelease of the same version.
+    assert U.is_newer_version("v1.6.0-beta", "v1.6.0") is False
+    assert U.is_newer_version("v1.6.0", "v1.6.0-beta") is True
     # Alphabetical suffix comparison
     assert U.is_newer_version("v1.6.0-rc2", "v1.6.0-rc1") is True
     assert U.is_newer_version("v1.6.0-rc1", "v1.6.0-rc2") is False
@@ -97,6 +97,14 @@ def test_is_newer_version_suffix_rules():
     # Patch bump beats any suffix on older patch
     assert U.is_newer_version("v1.6.1", "v1.6.0-beta") is True
     assert U.is_newer_version("v1.6.1-beta", "v1.6.0") is True
+
+
+def test_release_candidate_precedence():
+    assert not U.is_newer_version("v1.9.0-rc1", "v1.9.0")
+    assert U.is_newer_version("v1.9.0", "v1.9.0-rc1")
+    assert U.is_newer_version("v1.9.0-rc10", "v1.9.0-rc2")
+    assert U.is_newer_version("v1.9.0-rc.10", "v1.9.0-rc.2")
+    assert not U.is_newer_version("v1.9.0+build.2", "v1.9.0+build.1")
 
 
 def test_is_newer_version_same_or_older():

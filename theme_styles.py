@@ -56,7 +56,7 @@ QLabel#sectionTitle {
     font-weight: 700;
     letter-spacing: 1px;
     text-transform: uppercase;
-    color: #6e7681;
+    color: #8b949e;
 }
 
 QLabel#statValue {
@@ -1011,6 +1011,27 @@ LIGHT_THEME_QSS = (
 )
 
 
+def _focus_rules(color, indicator):
+    # Include named controls so their semantic button borders cannot mask focus.
+    return """
+QPushButton:focus, QPushButton#primaryBtn:focus, QPushButton#successBtn:focus,
+QPushButton#warningBtn:focus, QPushButton#dangerBtn:focus,
+QPushButton#purpleBtn:focus, QPushButton#darkRedBtn:focus,
+QCheckBox:focus, QRadioButton:focus, QTreeWidget:focus,
+QTabBar::tab:selected:focus, QMenu::item:selected, QMenuBar::item:selected {
+    border: 2px solid %s;
+}
+QTreeWidget::indicator:enabled, QRadioButton::indicator:enabled,
+QCheckBox::indicator:enabled {
+    border: 1px solid %s;
+}
+""" % (color, indicator)
+
+
+DARK_THEME_QSS += _focus_rules("#ffdc80", "#aabacd")
+LIGHT_THEME_QSS += _focus_rules("#17355b", "#59677a")
+
+
 def _recolor_qss(source, colors):
     """Create a complete theme while retaining the shared widget styling."""
     normalized = {key.lower(): value for key, value in colors.items()}
@@ -1031,8 +1052,8 @@ NAVY_THEME_QSS = _recolor_qss(DARK_THEME_QSS, {
     "#e6edf3": "#e8f2ff", "#f0f6fc": "#f5faff",
     "#7d8590": "#8fa8c2", "#8b949e": "#91a9c1",
     "#6e7681": "#7895b3", "#58a6ff": "#38bdf8",
-    "#1f6feb": "#0284c7", "#388bfd": "#0ea5e9",
-    "#3fb950": "#2dd4bf", "#238636": "#0f9f8f",
+    "#1f6feb": "#0369a1", "#388bfd": "#0ea5e9",
+    "#3fb950": "#2dd4bf", "#238636": "#087468",
     "#2ea043": "#14b8a6",
 })
 
@@ -1046,8 +1067,8 @@ COFFEE_THEME_QSS = _recolor_qss(DARK_THEME_QSS, {
     "#e6edf3": "#f3e6d5", "#f0f6fc": "#fff7ed",
     "#7d8590": "#b69a7c", "#8b949e": "#bda68e",
     "#6e7681": "#a98b6d", "#58a6ff": "#e0a15f",
-    "#1f6feb": "#b86f35", "#388bfd": "#cf8245",
-    "#3fb950": "#9fbd68", "#238636": "#718f42",
+    "#1f6feb": "#9a5b2b", "#388bfd": "#cf8245",
+    "#3fb950": "#9fbd68", "#238636": "#536d2d",
     "#2ea043": "#86a950",
 })
 
@@ -1062,6 +1083,38 @@ PLUM_THEME_QSS = _recolor_qss(DARK_THEME_QSS, {
     "#7d8590": "#b69ac2", "#8b949e": "#bea7c8",
     "#6e7681": "#a98bb5", "#58a6ff": "#c084fc",
     "#1f6feb": "#9333ea", "#388bfd": "#a855f7",
-    "#3fb950": "#a3d65c", "#238636": "#739b3c",
+    "#3fb950": "#a3d65c", "#238636": "#517128",
     "#2ea043": "#8fbd4d",
+})
+
+
+def _tinted_dark_theme(base, window, panel, button, border, text, muted, accent, primary, hover, speed, checked):
+    # Checked controls need a brighter fill than primary buttons on these backgrounds.
+    source = DARK_THEME_QSS.replace("::indicator:checked {\n    background-color: #1f6feb;",
+                                    "::indicator:checked {\n    background-color: " + checked + ";")
+    return _recolor_qss(source, {
+        **dict.fromkeys(("#0a0c0f", "#101318", "#0d0f14"), base),
+        **dict.fromkeys(("#0d0f12", "#0f1115", "#14181f", "#12151a"), window),
+        **dict.fromkeys(("#14171d", "#161922", "#1c212c"), panel),
+        **dict.fromkeys(("#1c2128", "#1c222d", "#21262d"), button),
+        **dict.fromkeys(("#222731", "#2d333b", "#2d3442", "#30363d", "#444c56", "#282f38"), border),
+        **dict.fromkeys(("#c9d1d9", "#e6edf3", "#f0f6fc"), text),
+        **dict.fromkeys(("#6e7681", "#7d8590", "#8b949e"), muted),
+        "#58a6ff": accent, "#1f6feb": primary, "#388bfd": hover,
+        "#1158c7": primary, "#3fb950": speed,
+    })
+
+
+NORD_THEME_QSS = _tinted_dark_theme(
+    "#272e3b", "#2e3440", "#3b4252", "#434c5e", "#56647a",
+    "#eceff4", "#c2cfe1", "#88c0d0", "#40628a", "#496c94", "#a3be8c", "#5f8bb4")
+PINE_THEME_QSS = _tinted_dark_theme(
+    "#0c1b19", "#102522", "#18342f", "#25473f", "#376156",
+    "#e4f4e9", "#aecdc0", "#83dfbf", "#216553", "#277360", "#e7c879", "#31856a")
+LINEN_THEME_QSS = _recolor_qss(LIGHT_THEME_QSS, {
+    "#1f883d": "#42642a", "#8c959f": "#776f65",
+    "#ffffff": "#fffbf1", "#f6f8fa": "#f4eddd", "#d0d7de": "#d9cbb5",
+    "#afb8c1": "#af987f", "#24292f": "#463930", "#1f2328": "#382b24",
+    "#656d76": "#756250", "#57606a": "#705e4e", "#0969da": "#a04628",
+    "#085fc5": "#883a22", "#074794": "#77311d", "#1a7f37": "#49652f",
 })

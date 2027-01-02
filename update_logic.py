@@ -18,13 +18,30 @@ def version_key(version):
         return None
 
     major, minor, patch, suffix = match.groups()
-    # major > minor > patch; patch + suffix > patch
+    # Preserve the existing parsed tuple for callers. Precedence is handled below.
     return int(major), int(minor), int(patch), bool(suffix), suffix.casefold()
 
+def _precedence(version):
+    parsed = version_key(version)
+    if parsed is None:
+        return None
+    major, minor, patch, _, suffix = parsed
+    # Ignore build metadata. Compare numeric components numerically, including
+    # the compact rc2 / rc10 spelling used by older tags.
+    suffix = suffix.partition("+")[0].removeprefix("-")
+    identifiers = tuple(
+        tuple((0, int(part)) if part.isdecimal() else (1, part)
+              for part in re.findall(r"\d+|\D+", identifier))
+        for identifier in suffix.split(".")
+    )
+    return major, minor, patch, not suffix, identifiers
+
+
 def is_newer_version(latest_version, current_version):
-    latest_key = version_key(latest_version)
-    current_key = version_key(current_version)
+    latest_key = _precedence(latest_version)
+    current_key = _precedence(current_version)
     return latest_key is not None and current_key is not None and latest_key > current_key
+
 
 class UpdateCheckerThread(QThread):
     update_available = pyqtSignal(str, str, str) # version, changelog, download_url
@@ -68,7 +85,8 @@ class UpdateCheckerThread(QThread):
             
             latest_version = data.get("tag_name", "")
             
-            if latest_version and is_newer_version(latest_version, self.current_version):
+            if (latest_version and not data.get("prerelease") and not data.get("draft")
+                    and is_newer_version(latest_version, self.current_version)):
                 assets = data.get("assets", [])
                 download_url = None
                 # Only the Windows build can replace itself. Everywhere else

@@ -36,6 +36,8 @@ def versions() -> dict[str, str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="release tag such as v1.7.0")
+    parser.add_argument("--stamp-prerelease", action="store_true",
+                        help="record the validated preview tag in a disposable build checkout")
     args = parser.parse_args(argv)
     found = versions()
     unique = set(found.values())
@@ -45,11 +47,23 @@ def main(argv: list[str] | None = None) -> int:
         print("version sources disagree", file=sys.stderr)
         return 1
     version = unique.pop()
-    if args.tag:
-        tag_version = args.tag.removeprefix("v").split("-", 1)[0]
+    if args.stamp_prerelease and not args.tag:
+        parser.error("--stamp-prerelease requires --tag")
+    if args.tag is not None:
+        tag_version, separator, suffix = args.tag.removeprefix("v").partition("-")
         if tag_version != version:
             print(f"tag {args.tag} does not match CURRENT_VERSION {version}", file=sys.stderr)
             return 1
+        if separator and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)*", suffix):
+            print("Invalid prerelease suffix", file=sys.stderr)
+            return 1
+        if separator and args.stamp_prerelease:
+            path = ROOT / "platinumspoon.py"
+            source = path.read_text(encoding="utf-8")
+            marker = "APP_VERSION = CURRENT_VERSION"
+            if source.count(marker) != 1:
+                raise SystemExit("Build checkout has no unique APP_VERSION marker")
+            path.write_text(source.replace(marker, f'APP_VERSION = "v{version}-{suffix}"'), encoding="utf-8")
     print(f"version sources agree: {version}")
     return 0
 

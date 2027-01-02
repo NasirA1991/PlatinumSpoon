@@ -294,6 +294,35 @@ def test_server_renames_do_not_collide():
         assert [t.filename for t in tasks] == ["shared.bin", "shared (1).bin"]
 
 
+def test_corrupt_settings_recover_without_pending_install():
+    with tempfile.TemporaryDirectory() as root:
+        path = Path(root, "settings.json")
+        notices = []
+        with patch.object(app, "get_settings_path", return_value=str(path)):
+            assert app.save_settings({"theme": "Nord", "pending_update": {"version": "test"}})
+            assert "pending_update" in app.load_settings()
+            path.write_text("{")
+            recovered = app.load_settings(notices.append)
+            assert recovered["theme"] == "Nord" and "pending_update" not in recovered
+            assert len(notices) == 1 and "recovery" in notices[0]
+            user_stats.persist_restore(path, Path(root, "stats"), {"theme": "Pine"}, {}, recovered)
+            path.write_text("[]")
+            assert app.load_settings()["theme"] == "Pine"
+            Path(str(path) + ".recovery").write_text("null")
+            assert app.load_settings(notices.append)["theme"] == "Dark"
+            assert "defaults" in notices[-1]
+
+
+def test_windows_extractor_uses_alternate_program_files():
+    with tempfile.TemporaryDirectory() as root:
+        exe = Path(root, "7-Zip", "7z.exe")
+        exe.parent.mkdir()
+        exe.touch()
+        with patch.object(app.sys, "platform", "win32"), patch.dict(
+                os.environ, {"ProgramW6432": "", "ProgramFiles": "", "ProgramFiles(x86)": root}):
+            assert app.MainWindow._find_extractor() == ("7z", str(exe), str(exe))
+
+
 def test_settings_writer_keeps_preferences():
     win = window()
     win.settings["max_workers"] = 6

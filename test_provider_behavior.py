@@ -10,7 +10,7 @@ consumers will:
   scheduler.py), typed errors mapped to task statuses, the existing retry
   policy (auto-retry <= 3 for FileUnavailable/Transient, never for
   CAPTCHA Timeout, never for cancellation, no counter change on timeout);
-- a reference CLI eligibility gate (§6.2): resolution_kind decides, failures
+- a reference CLI eligibility gate (§6.2): browser opt-in decides, failures
   are counted clearly without echoing URLs, valid lines always run;
 - the real FileKeeper provider against a synthetic local HTTP fixture
   (redirects, expired answers, countdowns, re-resolution on fresh attempts);
@@ -172,14 +172,15 @@ def worker_attempt(task, browser=None, notify_user=None, sched=None,
 
 
 def cli_run(lines, browser):
-    """Reference consumer implementing DESIGN §6.2: resolution_kind gates
+    """Reference consumer implementing DESIGN §6.2: browser opt-in gates
     eligibility, failures are counted clearly and never block valid lines.
     Returns (completed links, failure messages)."""
     completed, failed = [], []
     for line in lines:
         try:
             provider = REG.lookup(line)
-            if provider.resolution_kind is not ResolutionKind.BROWSER:
+            if (provider.resolution_kind is not ResolutionKind.BROWSER
+                    or not getattr(provider, "cli_enabled", False)):
                 raise UnsupportedLink("Use the desktop app for this link type.")
             resolved = provider.resolve(line, WorkerContext(
                 should_cancel=lambda: False, browser=browser))
@@ -409,6 +410,7 @@ def test_cli_mixed_input_counts_failures_without_url_dumps():
     lines = [
         BROWSER_HOSTS["bzzhr"],                    # eligible
         "not a url",                               # malformed
+        "https://gofile.io/d/demoGofile",          # browser, desktop-only
         "https://filekeeper.net/abc/Game.rar",     # FORM: desktop-only
         "https://example.com/file.zip",            # ordinary direct link
         "https://evil.com/?next=https://datanodes.to/x",  # misleading
@@ -425,10 +427,10 @@ def test_cli_mixed_input_counts_failures_without_url_dumps():
     ])
     completed, failed = cli_run(lines, browser)
     assert len(completed) == 3, (completed, failed)
-    assert len(failed) == 4
+    assert len(failed) == 5
     # Failures are clear but never echo the offending URL.
     for message in failed:
-        for secret in ("bzzhr.to", "filekeeper.net", "example.com",
+        for secret in ("bzzhr.to", "gofile.io", "filekeeper.net", "example.com",
                        "evil.com", "datanodes.to", "not a url"):
             assert secret not in message, message
     assert any("desktop app" in m for m in failed), failed
@@ -441,7 +443,7 @@ def test_cli_mixed_input_counts_failures_without_url_dumps():
 def test_bzzhr_cli_eligible_but_desktop_direct_mode():
     solved = {"direct_url": "https://files.example/f?sig=s", "cookies": {"cf": "1"},
               "user_agent": "browserUA"}
-    # CLI: all three browser hosts are eligible regardless of desktop mode.
+    # CLI: the three original browser hosts are eligible regardless of desktop mode.
     completed, failed = cli_run(list(BROWSER_HOSTS.values()),
                                 StrictFakeBrowser([solved] * 3))
     assert not failed and len(completed) == 3
