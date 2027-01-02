@@ -24,15 +24,15 @@ PlatinumSpoon builds on [SilverSpoon v1.6.0](https://github.com/billysams21/Silv
 
 Choose a ready-to-run download below or [build from source](#build-from-source). Ready-to-run bundles include Python, Chromium and 7-Zip. For other versions, open **Assets** on the [latest release](https://github.com/NasirA1991/PlatinumSpoon/releases/latest).
 
-| System | Best for | Download v1.8.1 | Installation |
+| System | Best for | Download v1.9.0 | Installation |
 | --- | --- | --- | --- |
 | **Windows x86-64** | Intel and AMD PCs | [ZIP][win] | Choose **Extract All**, open the extracted folder and run **PlatinumSpoon.exe**. Keep the folder together. |
 | **Linux x86-64** | Most distributions | [AppImage][linux] | In the file's properties, allow it to run as a program, then open it. |
 | | Systems with Flatpak | [Flatpak][flatpak] | Follow the [Flatpak instructions](docs/usage.md#linux-installation-options) to install the KDE runtime and the app. |
 | | Running from a folder | [Portable .tar.gz][portable] | Extract the archive and run **PlatinumSpoon** inside the **PlatinumSpoon** folder. Keep the folder together. |
 | | Arch Linux and derivatives | [platinumspoon-bin](https://aur.archlinux.org/packages/platinumspoon-bin) | Run `paru -S platinumspoon-bin` and launch **PlatinumSpoon** from the application menu. |
-| **macOS** | Apple Silicon (arm64) | [DMG][arm-dmg] · [ZIP][arm-zip] | Open the DMG or unzip the app, then move **PlatinumSpoon** to **Applications**. |
-| | Intel (x86-64) | [DMG][intel-dmg] · [ZIP][intel-zip] | Open the DMG or unzip the app, then move **PlatinumSpoon** to **Applications**. |
+| **macOS** | Apple Silicon (arm64) | Not available yet | [Run from source](#build-from-source). |
+| | Intel (x86-64) | Not available yet | [Run from source](#build-from-source). |
 
 **Arch Linux** · Choose one prebuilt package. For stable releases use `paru -S platinumspoon-bin`. To test betas and release candidates use [`paru -S platinumspoon-beta-bin`](https://aur.archlinux.org/packages/platinumspoon-beta-bin).
 
@@ -42,14 +42,14 @@ Choose a ready-to-run download below or [build from source](#build-from-source).
 
 ### Build from source
 
-On Windows, Linux or macOS, clone the repository for the latest code or download the [v1.8.1 source archive][source] for the released version.
+On Windows, Linux or macOS, clone the repository for the latest code or download the [v1.9.0 source archive][source] for the released version.
 
 ```sh
 git clone https://github.com/NasirA1991/PlatinumSpoon.git
 cd PlatinumSpoon
 ```
 
-If you downloaded the source archive, extract it and open the **PlatinumSpoon-1.8.1** folder instead. Follow the [setup steps for your system](CONTRIBUTING.md#run-from-source) to create a Python environment, install dependencies and run the app. To make a standalone package, follow the [local build instructions](packaging/README.md#local-builds-development-only).
+If you downloaded the source archive, extract it and open the **PlatinumSpoon-1.9.0** folder instead. Follow the [setup steps for your system](CONTRIBUTING.md#run-from-source) to create a Python environment, install dependencies and run the app. To make a standalone package, follow the [local build instructions](packaging/README.md#local-builds-development-only).
 
 ## Quick start
 
@@ -95,15 +95,11 @@ PlatinumSpoon is an independent community fork of [SilverSpoon](https://github.c
 
 <!-- release downloads -->
 
-[win]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-windows-x86_64.zip
-[linux]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-x86_64.AppImage
-[flatpak]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-x86_64.flatpak
-[portable]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-linux-x86_64.tar.gz
-[source]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-source.tar.gz
-[sums]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/SHA256SUMS
-[arm-dmg]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-macOS-arm64.dmg
-[arm-zip]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-macOS-arm64.zip
-[intel-dmg]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-macOS-x86_64.dmg
-[intel-zip]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.8.1/PlatinumSpoon-1.8.1-macOS-x86_64.zip
+[win]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.9.0/PlatinumSpoon-1.9.0-windows-x86_64.zip
+[linux]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.9.0/PlatinumSpoon-1.9.0-x86_64.AppImage
+[flatpak]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.9.0/PlatinumSpoon-1.9.0-x86_64.flatpak
+[portable]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.9.0/PlatinumSpoon-1.9.0-linux-x86_64.tar.gz
+[source]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.9.0/PlatinumSpoon-1.9.0-source.tar.gz
+[sums]: https://github.com/NasirA1991/PlatinumSpoon/releases/download/v1.9.0/SHA256SUMS
 
 <!-- end release downloads -->
