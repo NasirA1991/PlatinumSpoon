@@ -47,7 +47,7 @@ def render(body: str, version: str, repo: str) -> str:
         f"## PlatinumSpoon {version}\n\n"
         f"{body}\n\n"
         "---\n\n"
-        f"**Full changelog:** https://github.com/{repo}/blob/main/CHANGELOG.md\n"
+        f"**Full changelog:** https://github.com/{repo}/blob/v{version}/CHANGELOG.md\n"
         f"**Install and usage:** https://github.com/{repo}#install\n"
     )
 

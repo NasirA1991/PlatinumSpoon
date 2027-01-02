@@ -2,7 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
-## [v1.9.0] - 2026-12-29
+## [v1.9.0] - 2027-01-02
+
+### Changes since RC1
+
+- Desktop browser checks start without opening a window by default. If a check needs your attention, click **Open verification browser** to restart the check in a visible window.
+- FileKeeper downloads report HTTP 401 and 503 more clearly and stop repeating refused probes. Automatic retries back off after a 503. Live FileKeeper downloads and resume still need confirmation.
+- When a host changes its download address, PlatinumSpoon checks saved ranges before resuming. This can use as much bandwidth as downloading those ranges again. **Restart and Keep Partial** starts a new file and preserves the old one.
+- The compact queue toolbar and **Clear Done** menu are back. Drag the divider to resize the link box. Supported PrivateBin pages can now be scanned for links.
+- **Extract & Delete One by One** is optional and starts off each session. It removes archive volumes as extraction progresses. Use a fresh folder and keep the app open until the last part finishes. Interrupting a split RAR extraction can require downloading earlier volumes again. See the [one-by-one guide](docs/usage.md#extract-and-delete-one-by-one).
 
 ### Downloads and queue
 
