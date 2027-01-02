@@ -375,7 +375,7 @@ class StepRunner:
                 if task.status != "Pending":
                     continue
                 chosen = self._choose(tasks, task)
-                if chosen is None:
+                if chosen is None or getattr(chosen, "retry_at", 0) > time.monotonic():
                     continue
                 if self._on_disk(chosen):
                     # e.g. a retry after the disk was full: only extract again.

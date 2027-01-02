@@ -166,6 +166,42 @@ def test_filekeeper_errors_are_safe_and_specific():
                 raise AssertionError("expected a redacted failure")
 
 
+def test_filekeeper_transfer_refusal():
+    import platinumspoon as app
+    qt = app.QApplication.instance() or app.QApplication([])
+    win = app.MainWindow()
+    try:
+        for connections, name in ((1, "file.zip"), (4, "file.zip"), (4, "id")):
+            win.settings["max_connections"] = connections
+            for code, retry in ((401, False), (503, False), (503, True)):
+                win.settings["auto_retry_errors"] = retry
+                with tempfile.TemporaryDirectory() as root:
+                    task = app.DownloadTask("https://filekeeper.net/" + name, root)
+                    url = "https://example.invalid/private"
+                    error = urllib.error.HTTPError(url, code, "private", {"Retry-After": "45"}, None)
+                    with patch.object(app.urllib.request, "urlopen", side_effect=error) as get:
+                        win._download_direct_file(task, url)
+                    assert get.call_count == 1 and error.closed
+                    assert task.downloaded_bytes == 0 and "private" not in task.error_message
+                    if not retry:
+                        assert task.status == "Error"
+                        assert f"HTTP {code}" in task.error_message and "FileKeeper" in task.error_message
+                        continue
+                    assert task.status == "Pending" and task.retry_count == 1
+                    assert 44 < task.retry_at - app.time.monotonic() <= 45
+                    win.tasks = [task]
+                    with patch.object(app.threading, "Thread") as thread:
+                        win.download_manager()
+                        thread.assert_not_called()
+                        task.retry_at = 0
+                        win.download_manager()
+                        thread.return_value.start.assert_called_once()
+                    win.workers.clear()
+                    win.tasks.clear()
+    finally:
+        win.close()
+
+
 def test_source_labels_and_queue_column():
     import providers
 

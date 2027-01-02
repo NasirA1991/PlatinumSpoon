@@ -602,7 +602,7 @@ import queue_filters
 from queue_manager import QueueManager
 from ui_style import button_style
 from providers import filename_from_link, filename_from_content_disposition
-from providers import source_label, direct_error_hint
+from providers import source_label, direct_error_hint, needs_form_resolution
 from host_providers import (
     FileUnavailable, OperationCancelled, ProviderError, ProviderTimeout,
     ResolutionKind, TransferMode, TransientProviderError, UnsupportedLink,
@@ -1305,8 +1305,8 @@ class SettingsDialog(QDialog):
         self.show_solver_checkbox.setChecked(
             self.current_settings.get("show_solver_browser", False))
         self.show_solver_checkbox.setToolTip(
-            "Keep the browser visible. When off, it opens in the background until "
-            "a check needs your attention. Applies on the next browser launch.")
+            "Show the browser during resolution. When off, no window opens until you "
+            "click Open verification browser. Applies to the next check.")
         downloads_layout.addRow("Show the CAPTCHA browser window:", self.show_solver_checkbox)
 
         self.extract_checkbox = QCheckBox()
@@ -1762,6 +1762,12 @@ class FolderSelectionDialog(QDialog):
         self.part_warning.setVisible(bool(warning))
 
 
+def refused_form_transfer(task, exc):
+    # A new GET with the same rejected storage URL only repeats the failure.
+    return (isinstance(exc, urllib.error.HTTPError) and exc.code in (401, 503)
+            and needs_form_resolution(task.link))
+
+
 def needs_server_filename(task):
     """Only adopt a server name before reserving the destination."""
     if (task.output_id or os.path.lexists(task.filepath)
@@ -1816,6 +1822,7 @@ class DownloadTask:
         self.total_bytes = 0
         self.error_message = ""
         self.retry_count = 0
+        self.retry_at = 0.0
         
         self.pause_flag = False
         self.cancel_flag = False
@@ -2018,7 +2025,8 @@ class MainWindow(QMainWindow):
         self.max_workers = self.settings.get("max_workers", 3)
         captcha_timeout = self.settings.get("captcha_timeout", 10)
         self.turnstile_solver = TurnstileSolver(
-            timeout=captcha_timeout, show_window=self.settings.get("show_solver_browser", False))
+            timeout=captcha_timeout, show_window=self.settings.get("show_solver_browser", False),
+            background=True)
         self.dl_session = curl_requests.Session(
             impersonate="chrome", discard_cookies=True)
         self.registry = default_registry()
@@ -2587,6 +2595,12 @@ class MainWindow(QMainWindow):
             QKeySequence(QKeySequence.StandardKey.Find), self)
         self.find_queue_shortcut.activated.connect(self.focus_queue_search)
 
+        self._verification_request = None
+        self.verification_btn = QPushButton("Open verification browser")
+        self.verification_btn.setObjectName("primaryBtn")
+        self.verification_btn.hide()
+        self.verification_btn.clicked.connect(self._open_verification_browser)
+        filter_row.addWidget(self.verification_btn)
         self.step_checkbox = QCheckBox("Extract && Delete One by One")
         self.step_checkbox.setToolTip(
             "Download, extract and remove each archive in turn. Split RARs require unrar.")
@@ -4757,6 +4771,7 @@ class MainWindow(QMainWindow):
                 task.cancel_flag = False
                 task.pause_flag = False
                 task.retry_count = 0
+                task.retry_at = 0.0
                 self.watch_for_auto_shutdown(task)
 
     def _shared_destination(self, task):
@@ -4771,6 +4786,7 @@ class MainWindow(QMainWindow):
         task.verified_set = None
         task._dl_url = task._dl_cookies = task._dl_user_agent = None
         task.retry_count = 0
+        task.retry_at = 0.0
         task.cancel_flag = False
         task.pause_flag = False
         task.output_id = None
@@ -4807,6 +4823,7 @@ class MainWindow(QMainWindow):
                 continue
             task._dl_url = task._dl_cookies = task._dl_user_agent = None
             task.retry_count = 0
+            task.retry_at = 0.0
             task.cancel_flag = task.pause_flag = False
             task.error_message = ""
             task.status = "Pending"
@@ -4980,7 +4997,17 @@ class MainWindow(QMainWindow):
         else:
             return f"{s}s"
 
+    def _open_verification_browser(self):
+        request = getattr(self.turnstile_solver, "window_request", None)
+        # Never apply a stale click to a different task's challenge.
+        if request is not None and request is self._verification_request:
+            request.set()
+        self.verification_btn.hide()
+
     def update_ui(self):
+        request = getattr(self.turnstile_solver, "window_request", None)
+        self._verification_request = request
+        self.verification_btn.setVisible(request is not None and not request.is_set())
         if time.monotonic() >= self._badge_refresh_at:
             refresh_badges(self.tasks)
             self._badge_refresh_at = time.monotonic() + 5
@@ -5014,6 +5041,10 @@ class MainWindow(QMainWindow):
                 task.tree_item.setToolTip(SOURCE_COL, f"Source: {label}")
             verified = bool(task.verified_set) and task.status in ("Completed", "Extracted")
             display = task.status + (" ✓" if verified else "")
+            if task.status == "Pending" and task.retry_at:
+                remaining = math.ceil(task.retry_at - time.monotonic())
+                if remaining > 0:
+                    display = f"Retry in {self.format_eta(remaining)}"
             checking = task.resume_check_percent
             if checking is not None and task.status == "Downloading":
                 display = f"Checking partial {checking}%"
@@ -5027,7 +5058,7 @@ class MainWindow(QMainWindow):
                 task.tree_item.setToolTip(2, "Archive integrity verified by 7-Zip.")
             elif task.status == "Waiting for you to solve CAPTCHA":
                 task.tree_item.setToolTip(
-                    2, "Complete the \"Verify you are human\" check in the browser window that opened.")
+                    2, "Click Open verification browser if needed, then complete the browser check.")
             else:
                 task.tree_item.setToolTip(2, "")
             task.tree_item.setText(3, prog_str)
@@ -5400,7 +5431,8 @@ class MainWindow(QMainWindow):
         for task in self.tasks:
             if len(self.workers) >= self.max_workers:
                 break
-            if task.status != "Pending" or task.uid in self.workers:
+            if (task.status != "Pending" or task.uid in self.workers
+                    or task.retry_at > time.monotonic()):
                 continue
             task.stepwise = False
             task.status = "Starting..."
@@ -5926,7 +5958,11 @@ class MainWindow(QMainWindow):
         headers = {"User-Agent": f"PlatinumSpoon/{APP_VERSION}"}
         if self._stopped(task):
             return
-        self._adopt_server_filename(task, url, headers)
+        try:
+            self._adopt_server_filename(task, url, headers)
+        except urllib.error.HTTPError as exc:
+            self._update_download_failed(task, exc)
+            return
         if self._stopped(task):
             return
         self._reserve(task)
@@ -5960,6 +5996,8 @@ class MainWindow(QMainWindow):
                     probe = probe_metadata(url, headers)
                 except OSError as exc:
                     if isinstance(exc, urllib.error.HTTPError):
+                        if refused_form_transfer(task, exc):
+                            raise
                         exc.close()
                     probe = None  # A rejected probe must not block a normal ranged GET.
                 if (probe and probe.accepts_ranges and probe.total == stored_total
@@ -6227,6 +6265,10 @@ class MainWindow(QMainWindow):
             with contextlib.closing(urllib.request.urlopen(req, timeout=30)) as r:
                 name = filename_from_content_disposition(r.headers.get("Content-Disposition"))
         except Exception as e:
+            if refused_form_transfer(task, e):
+                raise
+            if isinstance(e, urllib.error.HTTPError):
+                e.close()
             logging.warning("Could not read the server file name for task %s (%s)",
                             task.uid, type(e).__name__)
             return
@@ -6259,7 +6301,9 @@ class MainWindow(QMainWindow):
                     return True
                 self._keep_partial_and_restart(task)
                 return False
-            if not resuming:
+            if not resuming and not refused_form_transfer(task, e):
+                if isinstance(e, urllib.error.HTTPError):
+                    e.close()
                 return False  # let the single-connection path report it
             self._update_download_failed(task, e)
             return True
@@ -6355,6 +6399,9 @@ class MainWindow(QMainWindow):
         return True
 
     def _update_download_failed(self, task, exc, *, allow_retry=True):
+        refused = refused_form_transfer(task, exc)
+        if isinstance(exc, urllib.error.HTTPError):
+            exc.close()
         logging.error("Direct download error for task %s (%s)",
                       task.uid, type(exc).__name__)
         if task.cancel_flag or task.pause_flag:
@@ -6363,12 +6410,25 @@ class MainWindow(QMainWindow):
                 and not isinstance(exc, (RemoteFileChanged, DestinationChanged))
                 and self.settings.get("auto_retry_errors", False) and task.retry_count < 3):
             task.retry_count += 1
+            if refused and exc.code == 503:
+                delay = 15 * 2 ** (task.retry_count - 1)
+                retry_after = (exc.headers or {}).get("Retry-After", "").strip()
+                if retry_after.isascii() and retry_after.isdigit() and len(retry_after) <= 8:
+                    delay = max(delay, int(retry_after))
+                task.retry_at = time.monotonic() + delay
             task.status = "Pending"
             task.error_message = ""
         else:
             task.status = "Error"
             what = "Update download" if getattr(task, "is_update", False) else "Download"
-            task.error_message = f"{what} failed. {format_error_message(exc)}"
+            if refused:
+                host = source_label(task.link)
+                task.error_message = (
+                    f"{host} refused the download link (HTTP 401). Click Retry to request a fresh link."
+                    if exc.code == 401 else
+                    f"{host} is temporarily unavailable (HTTP 503). Try again later.")
+            else:
+                task.error_message = f"{what} failed. {format_error_message(exc)}"
         self.trigger_history_save()
 
     def _resolution_context(self, task):

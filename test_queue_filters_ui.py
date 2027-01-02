@@ -48,6 +48,26 @@ def window():
     return win
 
 
+def test_verification_button_is_bound_to_one_check():
+    from threading import Event
+
+    win = window()
+    try:
+        assert win.verification_btn.isHidden()
+        solver = win.turnstile_solver
+        first = solver.window_request = Event()
+        win.update_ui()
+        assert not win.verification_btn.isHidden()
+        second = solver.window_request = Event()
+        win.verification_btn.click()
+        assert not first.is_set() and not second.is_set()
+        win.update_ui()
+        win.verification_btn.click()
+        assert second.is_set() and win.verification_btn.isHidden()
+    finally:
+        win.close()
+
+
 def test_tutorial_opens_only_from_help():
     for legacy in (False, True):
         settings = app.load_settings()

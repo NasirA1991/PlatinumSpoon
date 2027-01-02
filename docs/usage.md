@@ -210,6 +210,8 @@ start a browser or install software.
 | Symptom | What to try |
 | --- | --- |
 | Nothing starts | Check the intended files and click **Start / Resume**. Adding links alone leaves them queued. |
+| A browser check needs attention | Click **Open verification browser** above the queue. The check starts again in a visible window, which closes after the check. Enable **Show the CAPTCHA browser window** to start visible from the beginning. |
+| FileKeeper returns HTTP 401 or 503 | Click **Retry** to request a fresh link after a 401. For a 503, wait before trying again. Automatic transfer retries wait at least 15, 30 and 60 seconds respectively. |
 | A browser check times out | Under **Tools → Settings → Downloads**, enable **Show the CAPTCHA browser window**, increase **CAPTCHA Solve Timeout**, save and restart the app. Click **Retry** and complete the check. |
 | I downloaded a web page | Get the actual file URL or try **Scan Web Page**. Only the [listed hosts](../README.md#supported-hosts) have special handling. |
 | An archive will not open | Check that every part completed in the same folder. If available, compare each file with the publisher's checksum. If progress data was lost or a file is damaged, keep a copy and use **Force Redownload** on the affected file. |

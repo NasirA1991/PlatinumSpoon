@@ -122,6 +122,18 @@ def runner(**kw):
     return S.StepRunner(tools=lambda: (UNRAR, None), **kw)
 
 
+def test_delayed_retry_allows_independent_downloads():
+    first = Task("/x", "set.part1.rar")
+    second = Task("/x", "set.part2.rar")
+    ready = Task("/x", "ready.zip")
+    first.retry_at = float("inf")
+    r = runner()
+    assert r.next_action([first, second]) is None
+    assert r.next_action([first, second, ready]) == ("download", ready)
+    first.retry_at = 0
+    assert r.next_action([second, first, ready]) == ("download", first)
+
+
 def test_zips_run_strictly_one_at_a_time():
     d, src, dst = dirs()
     with d:

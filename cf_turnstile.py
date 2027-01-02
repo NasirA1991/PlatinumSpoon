@@ -80,6 +80,10 @@ def _page_origin(url):
     return f"{parsed.scheme}://{host}:{port}"
 
 
+class _OpenVerificationWindow(Exception):
+    """The user requested a visible replay of the current headless flow."""
+
+
 class _BrowserPageSession:
     """Concrete browser-session seam for provider page flows.
 
@@ -288,13 +292,16 @@ class TurnstileSolver(ProviderFlowBrowser):
     # didn't pass on its own (an interactive "Verify you are human").
     USER_SOLVE_TIME = 90
 
-    def __init__(self, profile_dir=None, timeout=10, show_window=False):
+    def __init__(self, profile_dir=None, timeout=10, show_window=False, *, background=False):
         self.TOKEN_TIMEOUT = timeout
         # Wayland compositors control placement and may ignore off-screen
         # coordinates. Elsewhere keep the page rendered off-screen.
         self._wayland = sys.platform.startswith("linux") and (
             os.environ.get("XDG_SESSION_TYPE") == "wayland" or bool(os.environ.get("WAYLAND_DISPLAY")))
         self.show_window = show_window
+        self._background = background
+        self._headless = background and not show_window
+        self.window_request = None
         self._notify = None      # per resolution: notify(waiting_for_user: bool)
         self._revealed = False   # window currently shown for the user
         self._temporary_profile = None
@@ -338,30 +345,46 @@ class TurnstileSolver(ProviderFlowBrowser):
         return future.result(timeout=timeout)
 
     async def _close_browser(self):
-        if self._browser:
+        browser, self._browser = self._browser, None
+        self._tab = None
+        if browser is None:
+            return
+        # Keep the lock until the profile is free even if the user pauses
+        # during the switch from headless to interactive Chromium.
+        shutdown = asyncio.create_task(self._stop_instance(browser))
+        try:
+            await asyncio.shield(shutdown)
+        except asyncio.CancelledError:
+            await shutdown
+            raise
+
+    @staticmethod
+    async def _stop_instance(browser):
+        try:
+            logger.info("TurnstileSolver: stopping browser")
+            # nodriver's stop() is synchronous (it terminates the process
+            # itself); only await it if a version returns a coroutine. The
+            # timeout guards against that hanging on a frozen browser.
+            process = getattr(browser, "_process", None)
+            result = browser.stop()
+            if inspect.isawaitable(result):
+                await asyncio.wait_for(result, timeout=3.0)
+            # nodriver.stop() signals termination. Wait before reusing the profile.
+            if isinstance(process, asyncio.subprocess.Process):
+                await asyncio.wait_for(process.wait(), timeout=5)
+        except Exception as e:
+            logger.error("TurnstileSolver: error stopping browser gracefully (%s)",
+                         type(e).__name__)
+            # Force kill the underlying process if gracefully stopping failed
             try:
-                logger.info("TurnstileSolver: stopping browser")
-                # nodriver's stop() is synchronous (it terminates the process
-                # itself); only await it if a version returns a coroutine. The
-                # timeout guards against that hanging on a frozen browser.
-                result = self._browser.stop()
-                if inspect.isawaitable(result):
-                    await asyncio.wait_for(result, timeout=3.0)
-            except Exception as e:
-                logger.error("TurnstileSolver: error stopping browser gracefully (%s)",
-                             type(e).__name__)
-                # Force kill the underlying process if gracefully stopping failed
-                try:
-                    if hasattr(self._browser, "config") and hasattr(self._browser.config, "browser_process"):
-                        proc = self._browser.config.browser_process
-                        if proc:
-                            proc.kill()
-                            logger.info("TurnstileSolver: browser process force killed")
-                except Exception as kill_e:
-                    logger.error("TurnstileSolver: failed to force kill browser (%s)",
-                                 type(kill_e).__name__)
-            self._browser = None
-            self._tab = None
+                proc = process or getattr(getattr(browser, "config", None), "browser_process", None)
+                if proc:
+                    proc.kill()
+                    if isinstance(proc, asyncio.subprocess.Process):
+                        await asyncio.wait_for(proc.wait(), timeout=2)
+            except Exception as kill_e:
+                logger.error("TurnstileSolver: failed to force kill browser (%s)",
+                             type(kill_e).__name__)
 
     # Edge/Chrome sometimes take longer than nodriver waits for to open their
     # debugging port ("Failed to connect to browser"). It is intermittent, so
@@ -394,7 +417,7 @@ class TurnstileSolver(ProviderFlowBrowser):
         for attempt in range(1, self.LAUNCH_TRIES + 1):
             try:
                 self._browser = await nodriver.start(
-                    headless=False,
+                    headless=self._headless,
                     browser_executable_path=bp,
                     user_data_dir=self._profile_dir,
                     sandbox=False,
@@ -403,8 +426,8 @@ class TurnstileSolver(ProviderFlowBrowser):
                         "--no-default-browser-check",
                         "--disable-restore-session-state",
                         "--window-size=500,550",
-                        *(["--start-minimized"] if self._wayland and not self.show_window else []),
-                        "--window-position=50,50" if self.show_window
+                        *(["--start-minimized"] if self._wayland and not self._background and not self.show_window else []),
+                        "--window-position=50,50" if self._background or self.show_window
                         else "--window-position=-32000,-32000",
                         # Keep timers and rendering at full speed while the
                         # window is off-screen or covered by other windows.
@@ -414,7 +437,7 @@ class TurnstileSolver(ProviderFlowBrowser):
                     ],
                 )
                 self._tab = await self._browser.get("about:blank")
-                if self._wayland and not self.show_window:
+                if self._wayland and not self._background and not self.show_window:
                     await self._minimize(self._tab)
                 return
             except Exception as e:
@@ -565,6 +588,11 @@ class TurnstileSolver(ProviderFlowBrowser):
         if self._revealed:
             return
         self._revealed = True
+        if self._headless:
+            self.window_request = threading.Event()
+            if self._notify:
+                self._notify(True)
+            return
         logger.warning("TurnstileSolver: check didn't pass on its own; showing the window for the user")
         try:
             if not self.show_window:
@@ -581,6 +609,11 @@ class TurnstileSolver(ProviderFlowBrowser):
         if not self._revealed:
             return
         self._revealed = False
+        self.window_request = None
+        if self._background:
+            if self._notify:
+                self._notify(False)
+            return
         try:
             if self._wayland and not self.show_window:
                 await self._minimize(tab)
@@ -601,11 +634,47 @@ class TurnstileSolver(ProviderFlowBrowser):
                 self._run_locked_flow(link, flow, notify, expected_domains), budget)
 
     async def _run_locked_flow(self, link, flow, notify, expected_domains):
+        headless = self._background and not self.show_window
+        if headless != self._headless:
+            await self._close_browser()
+            self._headless = headless
+        try:
+            return await self._run_page_flow(link, flow, notify, expected_domains)
+        except _OpenVerificationWindow:
+            # Chromium cannot switch modes in place. Replay under the same
+            # lock and timeout, then close only after collecting cookies.
+            await self._close_browser()
+            self._headless = False
+            try:
+                return await self._run_page_flow(link, flow, notify, expected_domains)
+            finally:
+                await self._close_browser()
+
+    async def _watch_headless_flow(self, operation):
+        # Keep polling the page while the button is available. A challenge
+        # may complete without intervention.
+        work = asyncio.create_task(operation)
+        try:
+            while not work.done():
+                await asyncio.wait({work}, timeout=0.2)
+                request = self.window_request
+                if not work.done() and request is not None and request.is_set():
+                    raise _OpenVerificationWindow
+            return await work
+        finally:
+            if not work.done():
+                work.cancel()
+            await asyncio.gather(work, return_exceptions=True)
+
+    async def _run_page_flow(self, link, flow, notify, expected_domains):
         self._notify, self._revealed = notify, False
         try:
             await self._ensure_browser()
             session = _BrowserPageSession(self, expected_domains)
-            direct_url = await flow(session, link)
+            if self._headless:
+                direct_url = await self._watch_headless_flow(flow(session, link))
+            else:
+                direct_url = await flow(session, link)
         finally:
             # Never leave the window on screen (a failure closes the browser).
             if self._revealed and self._tab is not None:
@@ -613,6 +682,7 @@ class TurnstileSolver(ProviderFlowBrowser):
                     await asyncio.wait_for(self._user_done(self._tab), timeout=5)
                 except Exception:
                     pass
+            self.window_request = None
             self._notify, self._revealed = None, False
 
         if not isinstance(direct_url, str):
