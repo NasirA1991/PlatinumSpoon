@@ -2,35 +2,23 @@
 
 # PlatinumSpoon
 
-PlatinumSpoon is a desktop download manager for Windows, Linux and macOS. Paste a list of links, download several files at once and pick up where you left off. You can [schedule downloads](docs/usage.md#schedule-downloads) for later and unpack archives automatically.
+PlatinumSpoon is a desktop download manager for Windows, macOS and Linux. Paste a list of links, choose a folder and download several files at once. You can pause and resume transfers, schedule a batch for later and unpack multipart archives when all the parts arrive.
 
-**[Download](#install)** · [Quick start](#quick-start) · [Supported hosts](#supported-hosts) · [User guide](docs/usage.md) · [Troubleshooting](docs/usage.md#troubleshooting)
+**[Download the latest release](https://github.com/NasirA1991/PlatinumSpoon/releases/latest)** · [What’s different?](#what-platinumspoon-adds) · [First download](#quick-start) · [User guide](docs/usage.md) · [Troubleshooting](docs/usage.md#troubleshooting) · [What's new](CHANGELOG.md)
 
-## What’s new in 1.9.0
+## What PlatinumSpoon adds
 
-### Downloads and queue
+PlatinumSpoon builds on [SilverSpoon v1.6.0](https://github.com/billysams21/SilverSpoon/releases/tag/v1.6.0). It keeps parallel downloads, scheduling and automatic extraction, and adds the file hosts and features below. Here’s what’s new in the fork.
 
-- **Four more hosts.** Download from Gofile, FileDitch, FilesYard and Yandex Disk. Choose files from nested Gofile folders or save a public Yandex folder as a ZIP.
-- **Import links.** Paste a complete [supported PrivateBin link](docs/usage.md#add-links) to queue unique downloads. Drag the divider to resize the link box.
-- **Find and reorder files.** Press **Ctrl+F** to search filenames, folders and hosts. Filter by status, then use [Manage Queue](docs/usage.md#manage-queue) to move files or batches with undo.
-- **Clear Done.** Remove completed entries from the filtered view or clear completed and cancelled entries across the entire queue. Both options keep files on disk.
-- **Speed control.** Set a [shared bandwidth limit](docs/usage.md#adjust-speed-and-background-behavior) in KB/s. Existing limits keep their previous rate.
-
-### Archives and recovery
-
-- **Check Archive Parts** spots gaps and duplicate part numbers before downloading. The Gofile picker also warns when you leave out a known part.
-- **[Verify Integrity](docs/usage.md#check-archives)** tests finished archives and marks them with a ✓. Back up and redownload individual damaged parts when identified, or enable verification before **Auto-Extract**.
-- **Restart and Keep Partial** starts a new file while preserving the original. If a download link changes, checking the saved data before resuming can use additional bandwidth.
-- **File protection.** Review which files **Delete** and **Force Redownload** will remove. [Recovery copies](docs/usage.md#backups-and-local-data) help restore your queue and preferences.
-
-**Short on disk space?** [Extract & Delete One by One](docs/usage.md#extract-and-delete-one-by-one) removes each archive part as it goes. Split RARs require `unrar`. Use a fresh folder and keep PlatinumSpoon open until the last part finishes. Closing it early can mean downloading earlier parts again.
-
-### Desktop and browser
-
-- **Background checks.** Click **Open verification browser** when needed. Use **Help → Browser Health** for repair instructions. FileKeeper now explains refused downloads and waits longer between retries when the server is busy.
-- **Desktop controls.** The compact toolbar fits narrower windows. Try the new [Nord, Pine and Linen themes](#themes), or open **Help → Tutorial** for a walkthrough.
-
-[Release notes](https://github.com/NasirA1991/PlatinumSpoon/releases/tag/v1.9.0) · [Full changelog](CHANGELOG.md)
+- **More supported hosts.** Download from [FuckingFast, DataNodes, BZZHR, FileKeeper, Gofile, FileDitch, FilesYard and Yandex Disk](#supported-hosts), plus direct HTTP(S) links.
+- **[Archive checks](docs/usage.md#check-archives).** Spot missing parts, test archives with 7-Zip and redownload identified damaged parts.
+- **macOS.** Check [Install](#install) for Apple Silicon and Intel availability. You can also [run from source](#build-from-source).
+- **Ready-to-run Linux packages.** Choose an [AppImage, Flatpak, portable archive or AUR package](docs/usage.md#linux-installation-options).
+- **More ways to add links.** [Scan a web page](docs/usage.md#add-links) for downloads or drop a DLC container or HTML file onto the queue.
+- **Queue controls.** Search filenames and batches, filter by status and use [Manage Queue](docs/usage.md#manage-queue) to reorder files or batches with undo.
+- **Desktop integration.** Keep downloads running in the system tray, get desktop notifications or set the computer to shut down when the queue finishes.
+- **Lifetime statistics and backups.** See how much you’ve downloaded and [move your settings and totals](docs/usage.md#backups-and-local-data) to another computer.
+- **File protection.** New downloads get a numbered name if a file already exists. If the progress record for a parallel download is damaged, the app stops and keeps the partial file.
 
 ## Install
 
@@ -46,7 +34,7 @@ Choose a ready-to-run download below or [build from source](#build-from-source).
 | **macOS** | Apple Silicon (arm64) | Not available yet | [Run from source](#build-from-source). |
 | | Intel (x86-64) | Not available yet | [Run from source](#build-from-source). |
 
-**Arch Linux** · If you used `platinumspoon-git`, [switch to a prebuilt package](docs/usage.md#linux-installation-options). For stable releases use `paru -S platinumspoon-bin`. To test betas and release candidates use [`paru -S platinumspoon-beta-bin`](https://aur.archlinux.org/packages/platinumspoon-beta-bin).
+**Arch Linux** · Choose one prebuilt package. For stable releases use `paru -S platinumspoon-bin`. To test betas and release candidates use [`paru -S platinumspoon-beta-bin`](https://aur.archlinux.org/packages/platinumspoon-beta-bin).
 
 **Which Mac do I have?** Open **Apple menu → About This Mac**. Choose Apple Silicon for an Apple M-series chip or Intel for an Intel processor.
 
@@ -67,10 +55,10 @@ If you downloaded the source archive, extract it and open the **PlatinumSpoon-1.
 
 1. Set **Save To** to the folder where you want the files.
 2. Paste one link per line in the top box. Click **Add to Queue** and confirm a new batch folder name. Put all parts of the same archive in one batch.
-3. Check the files you want and click **Start / Resume**. If the queue asks for verification, click **Open verification browser** and complete the check.
+3. Check the files you want and click **Start / Resume**. If a browser opens, complete the check there.
 4. When a file shows **Completed**, right-click it and choose **Open Folder**.
 
-**Already have a link list?** Drop a `.txt`, `.html` or `.dlc` file onto the window. Use **Scan Web Page** to find links on a page or in a supported PrivateBin paste. [More ways to import links](docs/usage.md#add-links).
+**Already have a link list?** Drop a `.txt`, `.html` or `.dlc` file onto the window to add links directly to the queue. [More ways to import links](docs/usage.md#add-links).
 
 ![PlatinumSpoon showing grouped downloads, progress and queue controls with example data](assets/screenshot1.png)
 
@@ -94,13 +82,7 @@ Choose **View → Themes** to switch colours without restarting. Here’s the sa
 | **Yandex Disk** | `disk.yandex.ru`, `disk.yandex.com`, `yadi.sk` | No | Uses Yandex's public API; a shared folder downloads as a ZIP archive. |
 | **Direct HTTP(S)** | Any other host that returns the file itself | No | Uses the built-in direct downloader with resume and parallel connections when the server supports them. |
 
-The **Source** column shows the host for each file. Browser checks run in the background by default. To see the browser from the start, turn on **Show the CAPTCHA browser window** in **Tools → Settings → Downloads**.
-
-## More features
-
-- [Schedule downloads](docs/usage.md#schedule-downloads) for a single window or a weekly routine.
-- Keep transfers running in the system tray, enable desktop notifications or shut down after the queue finishes.
-- Track lifetime download totals and [move settings and statistics](docs/usage.md#backups-and-local-data) to another computer.
+The **Source** column in the queue shows which file host each link belongs to; batch folders show the shared source or **Multiple**. Browser checks run in the background, and the window comes forward only when a CAPTCHA needs a click. For a web page containing several download links, try **Scan Web Page**.
 
 ## Help and updates
 
